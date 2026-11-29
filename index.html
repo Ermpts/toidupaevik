@@ -363,7 +363,15 @@
       // --- TALDRIKU PILT (GEMINI AI) ---
       const [plateImageBase64, setPlateImageBase64] = useState(null);
       const [plateMimeType, setPlateMimeType] = useState('image/jpeg');
+      const [plateRows, setPlateRows] = useState([{ id: 1, name: '', grams: '', foodRef: null }]);
       const [plateNotes, setPlateNotes] = useState('');
+      const [recentScannedFoods, setRecentScannedFoods] = useState(() => {
+        try {
+          return JSON.parse(localStorage.getItem('toidu-paevik-scanned-foods') || '[]');
+        } catch {
+          return [];
+        }
+      });
       const [geminiApiKey, setGeminiApiKey] = useState(() => {
         try {
           return localStorage.getItem('toidu-paevik-gemini-key') || '';
@@ -412,6 +420,12 @@
           const app = existing || firebase.initializeApp(activeFirebaseConfig, appName);
           const auth = firebase.auth(app);
           const db = firebase.firestore(app);
+          try {
+            db.settings({
+              experimentalForceLongPolling: true,
+              useFetchStreams: false,
+            });
+          } catch (settingsErr) {}
 
           setFbState({ auth, db, ready: true });
           setCloudError('');
@@ -902,6 +916,21 @@
         reader.readAsDataURL(file);
       };
 
+      const addPlateRow = () => {
+        setPlateRows((prev) => [
+          ...prev,
+          { id: Date.now() + Math.random(), name: '', grams: '', foodRef: null },
+        ]);
+      };
+
+      const removePlateRow = (id) => {
+        setPlateRows((prev) => (prev.length > 1 ? prev.filter((r) => r.id !== id) : prev));
+      };
+
+      const updatePlateRow = (id, patch) => {
+        setPlateRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+      };
+
       const handleAnalyzePlateWithAI = async () => {
         if (!plateImageBase64) return;
         const cleanKey = geminiApiKey.trim();
@@ -911,11 +940,26 @@
         }
         setAnalyzingPlate(true);
         setPlateAnalysisResult(null);
-        const prompt = `Oled Eesti toitumisnõustaja. Analüüsi pildil olevat taldrikutäit toitu. ${
-          plateNotes.trim()
-            ? `Kasutaja kaalus ja kirjeldas komponente järgmiselt: "${plateNotes.trim()}". Kasuta täpselt neid gramme arvutamisel.`
-            : 'Hinda iga taldrikul oleva komponendi ligikaudne kaal grammides.'
-        } Tagasta AINULT puhas JSON järgmises vormingus:
+
+        const validRows = plateRows.filter((r) => r.name.trim() || Number(r.grams) > 0);
+        const tableLines = validRows
+          .map((r) => {
+            const gText = Number(r.grams) > 0 ? `${r.grams} g` : 'kaal teadmata (hinda pildilt)';
+            if (r.foodRef) {
+              return `- ${r.name} | Kogus: ${gText} | Täpne toiteväärtus 100g kohta (pakendilt/andmebaasist): ${r.foodRef.kcal} kcal, valgud ${r.foodRef.protein}g, rasvad ${r.foodRef.fat}g, süsivesikud ${r.foodRef.carbs}g`;
+            }
+            return `- ${r.name || 'Taldrikul olev komponent'} | Kogus: ${gText}`;
+          })
+          .join('\n');
+
+        const prompt = `Oled Eesti toitumisnõustaja. Analüüsi pildil olevat taldrikutäit toitu.
+${
+  tableLines
+    ? `Kasutaja sisestas taldriku komponentide tabeli:\n${tableLines}\nKasuta täpselt neid gramme ja kui real on antud toiteväärtus 100g kohta, arvuta täpselt selle järgi. Kui pildil on veel komponente, mida tabelis pole, lisa need juurde.`
+    : 'Hinda iga taldrikul oleva komponendi ligikaudne kaal grammides.'
+}
+${plateNotes.trim() ? `Lisainfo valmistamise kohta: "${plateNotes.trim()}".` : ''}
+Tagasta AINULT puhas JSON järgmises vormingus:
 {
   "items": [
     { "name": "Toiduaine nimi eesti keeles", "grams": 100, "kcal": 150, "protein": 12, "fat": 8, "carbs": 5 }
@@ -991,6 +1035,7 @@
         }
         setPlateAnalysisResult(null);
         setPlateImageBase64(null);
+        setPlateRows([{ id: Date.now(), name: '', grams: '', foodRef: null }]);
         setPlateNotes('');
         setActiveTab('tana');
       };
@@ -1012,7 +1057,8 @@
             const kcal100 =
               Number(n['energy-kcal_100g']) ||
               (Number(n['energy_100g']) ? Math.round(Number(n['energy_100g']) / 4.184) : 0);
-            setBarcodeProduct({
+            const foundProd = {
+              id: `bc-${cleanCode}`,
               code: cleanCode,
               name: p.product_name_et || p.product_name || `Toode (${cleanCode})`,
               brand: p.brands || '',
@@ -1020,8 +1066,17 @@
               protein: Math.round((Number(n.proteins_100g) || 0) * 10) / 10,
               fat: Math.round((Number(n.fat_100g) || 0) * 10) / 10,
               carbs: Math.round((Number(n.carbohydrates_100g) || 0) * 10) / 10,
-            });
+              isBarcode: true,
+            };
+            setBarcodeProduct(foundProd);
             setBarcodeGrams('100');
+            setRecentScannedFoods((prev) => {
+              const updated = [foundProd, ...prev.filter((item) => item.code !== cleanCode)].slice(0, 25);
+              try {
+                localStorage.setItem('toidu-paevik-scanned-foods', JSON.stringify(updated));
+              } catch {}
+              return updated;
+            });
           } else {
             showToast('Seda triipkoodi ei leitud. Saad lisada oma toiduna.', 'error');
           }
@@ -1655,29 +1710,46 @@
                         <span>Taldriku pildistamine ja kalorite arvutamine</span>
                       </h3>
                       <p className={`text-xs ${mutedTextCls}`}>
-                        Tee pilt taldrikust. Kui kaalusid komponendid ära, kirjuta kaalud alla.
+                        Tee pilt kaameraga või vali olemasolev foto galeriist.
                       </p>
                     </div>
 
-                    <label
-                      className={`flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-5 cursor-pointer transition ${
-                        isDark
-                          ? 'border-slate-700 hover:border-emerald-500 bg-slate-800/50'
-                          : 'border-slate-300 hover:border-emerald-500 bg-slate-50'
-                      }`}
-                    >
-                      <Icon name="camera" className="w-8 h-8 text-emerald-500 mb-2" />
-                      <span className="text-sm font-semibold">
-                        {plateImageBase64 ? 'Vaheta taldriku pilti' : 'Tee pilt või vali galeriist'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={handlePlateFileChange}
-                        className="hidden"
-                      />
-                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label
+                        className={`flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-4 cursor-pointer text-center transition ${
+                          isDark
+                            ? 'border-slate-700 hover:border-emerald-500 bg-slate-800/50'
+                            : 'border-slate-300 hover:border-emerald-500 bg-slate-50'
+                        }`}
+                      >
+                        <Icon name="camera" className="w-7 h-7 text-emerald-500 mb-1.5" />
+                        <span className="text-xs font-bold">Tee pilt kaameraga</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={handlePlateFileChange}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <label
+                        className={`flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-4 cursor-pointer text-center transition ${
+                          isDark
+                            ? 'border-slate-700 hover:border-emerald-500 bg-slate-800/50'
+                            : 'border-slate-300 hover:border-emerald-500 bg-slate-50'
+                        }`}
+                      >
+                        <Icon name="image" className="w-7 h-7 text-emerald-500 mb-1.5" />
+                        <span className="text-xs font-bold">Vali galeriist</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handlePlateFileChange}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
 
                     {plateImageBase64 && (
                       <div className="space-y-3">
@@ -1686,13 +1758,144 @@
                           alt="Taldrik"
                           className="w-full max-h-60 object-cover rounded-xl"
                         />
-                        <textarea
-                          rows={2}
-                          value={plateNotes}
-                          onChange={(e) => setPlateNotes(e.target.value)}
-                          placeholder="Nt: praemuna 75g, rukkileib 38g, soolalõhe 45g, kodujuust 75g"
-                          className={`w-full p-2.5 text-sm border rounded-xl ${inputCls}`}
-                        />
+
+                        {/* TALDRIKU SISU TABEL */}
+                        <div className={`rounded-xl p-3 border space-y-2.5 ${subCardCls}`}>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold">
+                              Taldriku komponendid ja kaalud (valikuline)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={addPlateRow}
+                              className="text-xs font-semibold text-emerald-500 hover:text-emerald-400 flex items-center gap-1"
+                            >
+                              <Icon name="plus" className="w-3.5 h-3.5" /> Lisa rida
+                            </button>
+                          </div>
+
+                          <div className="space-y-2">
+                            {plateRows.map((row, idx) => (
+                              <div
+                                key={row.id}
+                                className={`p-2 rounded-xl border space-y-1.5 ${
+                                  isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <select
+                                    value={row.foodRef?.id || ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (!val) {
+                                        updatePlateRow(row.id, { foodRef: null });
+                                        return;
+                                      }
+                                      const catalog = [
+                                        ...recentScannedFoods,
+                                        ...sharedFoods,
+                                        ...INITIAL_ESTONIAN_FOODS,
+                                      ];
+                                      const found = catalog.find((f) => String(f.id) === val);
+                                      if (found) {
+                                        updatePlateRow(row.id, {
+                                          name: found.name,
+                                          foodRef: found,
+                                        });
+                                      }
+                                    }}
+                                    className={`w-full px-2.5 py-1.5 text-xs border rounded-lg ${inputCls}`}
+                                  >
+                                    <option value="">
+                                      — Vali vöötkoodi / salvestatud toode või kirjuta alla —
+                                    </option>
+                                    {recentScannedFoods.length > 0 && (
+                                      <optgroup label="Vöötkoodiga skaneeritud tooted">
+                                        {recentScannedFoods.map((f) => (
+                                          <option key={f.id} value={f.id}>
+                                            {f.name} ({f.kcal} kcal/100g)
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    {sharedFoods.length > 0 && (
+                                      <optgroup label="Pere oma toiduained">
+                                        {sharedFoods.map((f) => (
+                                          <option key={f.id} value={f.id}>
+                                            {f.name} ({f.kcal} kcal/100g)
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    <optgroup label="Eesti põhitoiduained">
+                                      {INITIAL_ESTONIAN_FOODS.map((f) => (
+                                        <option key={f.id} value={f.id}>
+                                          {f.name} ({f.kcal} kcal/100g)
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  </select>
+                                  {plateRows.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => removePlateRow(row.id)}
+                                      className="p-1.5 text-slate-400 hover:text-rose-500 shrink-0"
+                                      title="Eemalda rida"
+                                    >
+                                      <Icon name="trash-2" className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={row.name}
+                                    onChange={(e) =>
+                                      updatePlateRow(row.id, {
+                                        name: e.target.value,
+                                        foodRef: null,
+                                      })
+                                    }
+                                    placeholder={`Toiduaine ${idx + 1} (nt praemuna)`}
+                                    className={`col-span-2 px-2.5 py-1.5 text-xs border rounded-lg ${inputCls}`}
+                                  />
+                                  <div className="relative">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      value={row.grams}
+                                      onChange={(e) =>
+                                        updatePlateRow(row.id, { grams: e.target.value })
+                                      }
+                                      placeholder="Kaal (g)"
+                                      className={`w-full px-2.5 py-1.5 text-xs border rounded-lg font-bold ${inputCls}`}
+                                    />
+                                  </div>
+                                </div>
+
+                                {row.foodRef && (
+                                  <div className="text-[11px] text-emerald-500 font-medium">
+                                    Täpne pakendiinfo: {row.foodRef.kcal} kcal / 100g
+                                    {Number(row.grams) > 0 &&
+                                      ` → ${Math.round(
+                                        (row.foodRef.kcal * Number(row.grams)) / 100
+                                      )} kcal`}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+
+                          <input
+                            type="text"
+                            value={plateNotes}
+                            onChange={(e) => setPlateNotes(e.target.value)}
+                            placeholder="Lisamärkus (valikuline, nt: praetud 5g võiga)"
+                            className={`w-full px-2.5 py-1.5 text-xs border rounded-lg ${inputCls}`}
+                          />
+                        </div>
+
                         <button
                           onClick={handleAnalyzePlateWithAI}
                           disabled={analyzingPlate}
