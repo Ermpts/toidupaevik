@@ -426,6 +426,21 @@
           setSharedFoods(all.filter((f) => f.roomCode === room));
         });
 
+        const unsubRoomSettings = baseRef
+          .collection('roomSettings')
+          .doc(room)
+          .onSnapshot((snap) => {
+            if (snap.exists) {
+              const cloudKey = snap.data()?.geminiApiKey || '';
+              if (cloudKey) {
+                setGeminiApiKey(cloudKey);
+                try {
+                  localStorage.setItem('toidu-paevik-gemini-key', cloudKey);
+                } catch {}
+              }
+            }
+          });
+
         const unsubEntries = baseRef.collection('roomEntries').onSnapshot((snap) => {
           const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           const filtered = all
@@ -443,6 +458,7 @@
         return () => {
           unsubMembers();
           unsubFoods();
+          unsubRoomSettings();
           unsubEntries();
         };
       }, [user, fbState, profile.roomCode, memberRole]);
@@ -581,15 +597,24 @@
         }
 
         try {
-          await fbState.db
-            .collection('artifacts')
-            .doc(APP_ID)
-            .collection('public')
-            .doc('data')
+          const baseRef = fbState.db.collection('artifacts').doc(APP_ID).collection('public').doc('data');
+          await baseRef
             .collection('roomMembers')
             .doc(`${room}_${memberRole}`)
             .set(cleanProfile, { merge: true });
-          showToast('Seaded pilve salvestatud!');
+
+          await baseRef
+            .collection('roomSettings')
+            .doc(room)
+            .set(
+              {
+                geminiApiKey: geminiApiKey.trim(),
+                updatedAt: Date.now(),
+              },
+              { merge: true }
+            );
+
+          showToast('Seaded ja API võti pilve salvestatud!');
         } catch {
           showToast('Seadete salvestamine ebaõnnestus.', 'error');
         }
@@ -2243,7 +2268,7 @@
 
                   <div>
                     <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
-                      Gemini API võti (taldriku pildituvastuseks, valikuline)
+                      Gemini API võti (taldriku pildituvastuseks, sünkroonib pereruumis)
                     </label>
                     <input
                       type="password"
@@ -2257,6 +2282,9 @@
                       placeholder="AIza..."
                       className={`w-full px-3.5 py-2 rounded-xl border text-xs font-mono ${inputCls}`}
                     />
+                    <p className={`text-[11px] mt-1 ${mutedTextCls}`}>
+                      Vajuta all „Salvesta eesmärgid ja seaded“, et võti salvestuks pilve ja töötaks kõigis seadmetes.
+                    </p>
                   </div>
 
                   <button
