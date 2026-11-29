@@ -6,7 +6,100 @@
   <meta name="theme-color" content="#059669" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Toidupäevik" />
   <title>Toidu- ja liikumispäevik</title>
+  <!-- Kohandatud äpiikoon (SVG) ja dünaamiline PNG + PWA manifest Androidile/iOS-ile -->
+  <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2310b981'/%3E%3Cstop offset='100%25' stop-color='%23047857'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='112' fill='url(%23g)'/%3E%3Ccircle cx='256' cy='268' r='138' fill='none' stroke='%23ffffff' stroke-width='26' opacity='0.95'/%3E%3Ccircle cx='256' cy='268' r='92' fill='none' stroke='%23ffffff' stroke-width='12' opacity='0.5'/%3E%3Cpath d='M256 122 C256 84 294 64 326 76 C322 110 292 128 256 122 Z' fill='%23a7f3d0'/%3E%3Cpath d='M224 226 v84 M242 226 v84 M224 262 h18 M284 226 v84 M284 226 c16 0 22 16 22 36 h-22' stroke='%23ffffff' stroke-width='16' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
+  <link id="apple-touch-icon" rel="apple-touch-icon" href="" />
+  <link id="app-manifest" rel="manifest" href="" />
+  <script>
+    // Genereerime 512x512 PNG ikooni ja PWA manifesti, et Android ja iOS kuvaekraanile lisamisel näitaksid päris äpiikooni
+    (function () {
+      try {
+        var canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        var grad = ctx.createLinearGradient(0, 0, 512, 512);
+        grad.addColorStop(0, '#10b981');
+        grad.addColorStop(1, '#047857');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 512, 512);
+
+        // Välimine taldrik
+        ctx.beginPath();
+        ctx.arc(256, 272, 146, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+        ctx.lineWidth = 26;
+        ctx.stroke();
+
+        // Sisemine taldriku äär
+        ctx.beginPath();
+        ctx.arc(256, 272, 98, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 10;
+        ctx.stroke();
+
+        // Roheline leheke ülal
+        ctx.beginPath();
+        ctx.moveTo(256, 118);
+        ctx.bezierCurveTo(256, 76, 300, 56, 334, 70);
+        ctx.bezierCurveTo(328, 108, 294, 126, 256, 118);
+        ctx.fillStyle = '#a7f3d0';
+        ctx.fill();
+
+        // Kahvel vasakul
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 15;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(222, 224);
+        ctx.lineTo(222, 264);
+        ctx.moveTo(238, 224);
+        ctx.lineTo(238, 264);
+        ctx.moveTo(222, 264);
+        ctx.lineTo(238, 264);
+        ctx.moveTo(230, 264);
+        ctx.lineTo(230, 318);
+        ctx.stroke();
+
+        // Nuga paremal
+        ctx.beginPath();
+        ctx.moveTo(282, 224);
+        ctx.lineTo(282, 318);
+        ctx.moveTo(282, 224);
+        ctx.quadraticCurveTo(304, 244, 282, 272);
+        ctx.stroke();
+
+        var pngUrl = canvas.toDataURL('image/png');
+        var appleLink = document.getElementById('apple-touch-icon');
+        if (appleLink) appleLink.href = pngUrl;
+
+        var manifest = {
+          name: 'Toidu- ja liikumispäevik',
+          short_name: 'Toidupäevik',
+          start_url: window.location.href,
+          display: 'standalone',
+          background_color: '#059669',
+          theme_color: '#059669',
+          icons: [
+            {
+              src: pngUrl,
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any maskable',
+            },
+          ],
+        };
+        var blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+        var manifestLink = document.getElementById('app-manifest');
+        if (manifestLink) manifestLink.href = URL.createObjectURL(blob);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
