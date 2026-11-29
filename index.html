@@ -331,6 +331,7 @@
       const [roomMembers, setRoomMembers] = useState([]);
       const [roomEntries, setRoomEntries] = useState([]);
       const [partnerFilter, setPartnerFilter] = useState('all');
+      const [editingFoodEntry, setEditingFoodEntry] = useState(null);
 
       const handleSelectRole = (role) => {
         setMemberRole(role);
@@ -788,6 +789,101 @@
         } catch {
           showToast('Kustutamine ebaõnnestus.', 'error');
         }
+      };
+
+      const startEditingFoodEntry = (item) => {
+        const origGrams = Math.max(1, Number(item.grams) || 100);
+        setEditingFoodEntry({
+          id: item.id,
+          name: item.name || '',
+          meal: item.meal || 'hommik',
+          grams: String(origGrams),
+          kcal: String(Math.round(Number(item.kcal) || 0)),
+          protein: String(Number(item.protein) || 0),
+          fat: String(Number(item.fat) || 0),
+          carbs: String(Number(item.carbs) || 0),
+          baseGrams: origGrams,
+          baseKcal: Number(item.kcal) || 0,
+          baseProtein: Number(item.protein) || 0,
+          baseFat: Number(item.fat) || 0,
+          baseCarbs: Number(item.carbs) || 0,
+        });
+      };
+
+      const handleEditGramsChange = (newGramsStr) => {
+        setEditingFoodEntry((prev) => {
+          if (!prev) return prev;
+          const g = Number(newGramsStr);
+          if (!isNaN(g) && g > 0 && prev.baseGrams > 0) {
+            const ratio = g / prev.baseGrams;
+            return {
+              ...prev,
+              grams: newGramsStr,
+              kcal: String(Math.round(prev.baseKcal * ratio)),
+              protein: String(Math.round(prev.baseProtein * ratio * 10) / 10),
+              fat: String(Math.round(prev.baseFat * ratio * 10) / 10),
+              carbs: String(Math.round(prev.baseCarbs * ratio * 10) / 10),
+            };
+          }
+          return { ...prev, grams: newGramsStr };
+        });
+      };
+
+      const handleSaveEditedFoodEntry = async (e) => {
+        e.preventDefault();
+        if (!editingFoodEntry) return;
+        const updatedFields = {
+          name: editingFoodEntry.name.trim() || 'Toiduaine',
+          meal: editingFoodEntry.meal,
+          grams: Math.max(1, Math.round(Number(editingFoodEntry.grams) || 0)),
+          kcal: Math.max(0, Math.round(Number(editingFoodEntry.kcal) || 0)),
+          protein: Math.max(0, Math.round((Number(editingFoodEntry.protein) || 0) * 10) / 10),
+          fat: Math.max(0, Math.round((Number(editingFoodEntry.fat) || 0) * 10) / 10),
+          carbs: Math.max(0, Math.round((Number(editingFoodEntry.carbs) || 0) * 10) / 10),
+          updatedAt: Date.now(),
+        };
+
+        if (!fbState.db) {
+          setFoodLogs((prev) =>
+            prev.map((f) => (f.id === editingFoodEntry.id ? { ...f, ...updatedFields } : f))
+          );
+          setEditingFoodEntry(null);
+          showToast('Toidukirje uuendatud!');
+          return;
+        }
+
+        try {
+          await fbState.db
+            .collection('artifacts')
+            .doc(APP_ID)
+            .collection('public')
+            .doc('data')
+            .collection('roomEntries')
+            .doc(editingFoodEntry.id)
+            .update(updatedFields);
+          setEditingFoodEntry(null);
+          showToast('Toidukirje uuendatud!');
+        } catch {
+          showToast('Salvestamine ebaõnnestus.', 'error');
+        }
+      };
+
+      const handleCopyMealFromPartner = async (mealId, itemsToCopy) => {
+        if (!itemsToCopy || itemsToCopy.length === 0) return;
+        for (const entry of itemsToCopy) {
+          await logFoodEntry({
+            name: entry.name,
+            meal: mealId,
+            grams: entry.grams || 100,
+            kcal: entry.kcal || 0,
+            protein: entry.protein || 0,
+            fat: entry.fat || 0,
+            carbs: entry.carbs || 0,
+          });
+        }
+        const mealName = MEAL_TYPES.find((m) => m.id === mealId)?.label || 'toidukord';
+        showToast(`Kopeeriti ${itemsToCopy.length} rida (${mealName})! Saad nüüd koguseid muuta.`);
+        setActiveTab('tana');
       };
 
       const handleCreateCustomFood = async (e) => {
@@ -1497,17 +1593,30 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                         <div className={`divide-y ${dividerCls}`}>
                           {items.map((item) => (
                             <div key={item.id} className="py-2 flex items-center justify-between text-sm">
-                              <div className="pr-2">
-                                <div className="font-medium">{item.name}</div>
+                              <div
+                                onClick={() => startEditingFoodEntry(item)}
+                                className="pr-2 flex-1 cursor-pointer group"
+                              >
+                                <div className="font-medium group-hover:text-emerald-500 transition">
+                                  {item.name}
+                                </div>
                                 <div className={`text-xs ${mutedTextCls}`}>
                                   {item.grams} g • V: {item.protein}g • R: {item.fat}g • SV: {item.carbs}g
                                 </div>
                               </div>
-                              <div className="flex items-center gap-3 shrink-0">
-                                <span className="font-bold">{item.kcal} kcal</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="font-bold mr-1">{item.kcal} kcal</span>
+                                <button
+                                  onClick={() => startEditingFoodEntry(item)}
+                                  className="p-1.5 text-slate-400 hover:text-emerald-500 rounded-lg transition"
+                                  title="Muuda kogust või nimetust"
+                                >
+                                  <Icon name="edit-3" className="w-4 h-4" />
+                                </button>
                                 <button
                                   onClick={() => handleDeleteFoodLog(item.id)}
-                                  className="p-1 text-slate-400 hover:text-rose-500"
+                                  className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg transition"
+                                  title="Kustuta rida"
                                 >
                                   <Icon name="trash-2" className="w-4 h-4" />
                                 </button>
@@ -2238,6 +2347,55 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                     </div>
                   </div>
 
+                  {/* PARTNERI TERVE SÖÖGIKORRA KOPEERIMINE */}
+                  {(() => {
+                    const partnerFoodEntries = roomEntries.filter((entry) => {
+                      if (entry.date !== selectedDate || entry.entryType !== 'food') return false;
+                      const isMine = entry.memberRole
+                        ? entry.memberRole === memberRole
+                        : memberRole === 'mina';
+                      return !isMine;
+                    });
+
+                    if (partnerFoodEntries.length === 0) return null;
+
+                    const mealsWithItems = MEAL_TYPES.map((m) => ({
+                      ...m,
+                      items: partnerFoodEntries.filter((e) => (e.meal || 'hommik') === m.id),
+                    })).filter((m) => m.items.length > 0);
+
+                    if (mealsWithItems.length === 0) return null;
+
+                    return (
+                      <div className={`p-3 rounded-xl border space-y-2 ${subCardCls}`}>
+                        <div className="text-xs font-bold flex items-center gap-1.5">
+                          <Icon name="copy" className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Kopeeri terve söögikord partnerilt (kõik read korraga):</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {mealsWithItems.map((m) => {
+                            const totalMealKcal = Math.round(
+                              m.items.reduce((s, it) => s + (Number(it.kcal) || 0), 0)
+                            );
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => handleCopyMealFromPartner(m.id, m.items)}
+                                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition"
+                              >
+                                <Icon name="copy" className="w-3.5 h-3.5" />
+                                <span>
+                                  {m.label} ({m.items.length} rida • {totalMealKcal} kcal)
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {(() => {
                     const dayFeed = roomEntries.filter((entry) => {
                       if (entry.date !== selectedDate) return false;
@@ -2259,6 +2417,10 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                           const isMine = entry.memberRole
                             ? entry.memberRole === memberRole
                             : memberRole === 'mina';
+                          const mealLabel =
+                            entry.entryType === 'food'
+                              ? MEAL_TYPES.find((m) => m.id === entry.meal)?.label || 'Toidukord'
+                              : 'Garmin / Liikumine';
                           return (
                             <div key={entry.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
                               <div>
@@ -2266,6 +2428,7 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500">
                                     {entry.authorName || (isMine ? profile.displayName : 'Partner')}
                                   </span>
+                                  <span className={`text-xs ${mutedTextCls}`}>{mealLabel}</span>
                                 </div>
                                 <div className="font-semibold mt-0.5">
                                   {entry.entryType === 'food' ? entry.name : entry.type}
@@ -2291,7 +2454,7 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                                   }
                                   className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/20 text-emerald-500 flex items-center gap-1"
                                 >
-                                  <Icon name="copy" className="w-3.5 h-3.5" /> Kopeeri
+                                  <Icon name="copy" className="w-3.5 h-3.5" /> Kopeeri rida
                                 </button>
                               )}
                             </div>
@@ -2486,7 +2649,11 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                               <button
                                 type="button"
                                 onClick={handleDeletePartnerProfile}
-                                className="p-2.5 rounded-xl border border-slate-700/40 text-slate-400 hover:text-rose-500"
+                                className={`p-2.5 rounded-xl border ${
+                                  isDark
+                                    ? 'bg-slate-900 border-slate-700 text-slate-400 hover:text-rose-400'
+                                    : 'bg-white border-slate-200 text-slate-400 hover:text-rose-600'
+                                }`}
                                 title="Kustuta partneri profiil"
                               >
                                 <Icon name="trash-2" className="w-4 h-4" />
@@ -2494,9 +2661,11 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                             </div>
                           </div>
                         ) : (
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-bold">{primaryLabel}</span>
-                            <span className={`text-xs ${mutedTextCls}`}>Partner pole veel liitunud</span>
+                            <span className={`text-xs ${mutedTextCls}`}>
+                              Partner pole veel liitunud
+                            </span>
                           </div>
                         )}
                       </div>
@@ -2521,6 +2690,8 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                       </label>
                       <input
                         type="number"
+                        min="800"
+                        max="6000"
                         value={profile.baseCalories}
                         onChange={(e) => setProfile({ ...profile, baseCalories: e.target.value })}
                         className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-bold ${inputCls}`}
@@ -2530,20 +2701,22 @@ Tagasta AINULT puhas JSON järgmises vormingus:
 
                   <div className={`p-3.5 rounded-xl border space-y-2.5 ${subCardCls}`}>
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold">Liida Garmini liikumiskalorid päeva eesmärgile</span>
+                      <span className="text-xs font-bold">
+                        Liida Garmini liikumiskalorid päeva eesmärgile
+                      </span>
                       <input
                         type="checkbox"
                         checked={profile.addActivityCalories}
                         onChange={(e) =>
                           setProfile({ ...profile, addActivityCalories: e.target.checked })
                         }
-                        className="w-4 h-4 accent-emerald-600"
+                        className="w-4 h-4 accent-emerald-600 rounded"
                       />
                     </div>
                     {profile.addActivityCalories && (
                       <div className="grid grid-cols-3 gap-2">
                         {[
-                          { val: 1.0, label: '100%' },
+                          { val: 1.0, label: '100% (kõik)' },
                           { val: 0.75, label: '75%' },
                           { val: 0.5, label: '50%' },
                         ].map((opt) => (
@@ -2553,12 +2726,12 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                             onClick={() =>
                               setProfile({ ...profile, activityCalorieMultiplier: opt.val })
                             }
-                            className={`py-1.5 rounded-lg text-xs font-semibold border ${
+                            className={`py-1.5 px-2 rounded-lg text-xs font-semibold border ${
                               Number(profile.activityCalorieMultiplier) === opt.val
                                 ? 'bg-emerald-600 text-white border-emerald-600'
                                 : isDark
-                                ? 'bg-slate-900 border-slate-700 text-slate-300'
-                                : 'bg-white border-slate-200 text-slate-600'
+                                ? 'bg-slate-900 text-slate-300 border-slate-700'
+                                : 'bg-white text-slate-600 border-slate-200'
                             }`}
                           >
                             {opt.label}
@@ -2570,7 +2743,9 @@ Tagasta AINULT puhas JSON järgmises vormingus:
 
                   <div className="grid grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-blue-500 mb-1">Valgud (g)</label>
+                      <label className="block text-xs font-semibold text-blue-500 mb-1">
+                        Valgud (g)
+                      </label>
                       <input
                         type="number"
                         value={profile.targetProtein}
@@ -2579,7 +2754,9 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-amber-500 mb-1">Rasvad (g)</label>
+                      <label className="block text-xs font-semibold text-amber-500 mb-1">
+                        Rasvad (g)
+                      </label>
                       <input
                         type="number"
                         value={profile.targetFat}
@@ -2588,7 +2765,9 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-purple-500 mb-1">Süsivesikud (g)</label>
+                      <label className="block text-xs font-semibold text-purple-500 mb-1">
+                        Süsivesikud (g)
+                      </label>
                       <input
                         type="number"
                         value={profile.targetCarbs}
@@ -2600,7 +2779,7 @@ Tagasta AINULT puhas JSON järgmises vormingus:
 
                   <div>
                     <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
-                      Gemini API võti (taldriku pildituvastuseks, sünkroonib pereruumis)
+                      Gemini API võti (taldriku pildituvastuseks, sünkroonib kõigi seadmetega)
                     </label>
                     <input
                       type="password"
@@ -2614,9 +2793,6 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                       placeholder="AQ. ..."
                       className={`w-full px-3.5 py-2 rounded-xl border text-xs font-mono ${inputCls}`}
                     />
-                    <p className={`text-[11px] mt-1 ${mutedTextCls}`}>
-                      Vajuta all „Salvesta eesmärgid ja seaded“, et võti salvestuks pilve ja töötaks kõigis seadmetes.
-                    </p>
                   </div>
 
                   <button
@@ -2629,6 +2805,164 @@ Tagasta AINULT puhas JSON järgmises vormingus:
               </div>
             )}
           </main>
+
+          {/* TOIDUKIRJE MUUTMISE MODAAL */}
+          {editingFoodEntry && (
+            <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSaveEditedFoodEntry}
+                className={`rounded-2xl p-5 w-full max-w-md space-y-4 shadow-xl border ${cardCls}`}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-base">Muuda toidukirjet</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const idToDelete = editingFoodEntry.id;
+                      setEditingFoodEntry(null);
+                      handleDeleteFoodLog(idToDelete);
+                    }}
+                    className="text-xs font-semibold text-rose-500 hover:text-rose-400 flex items-center gap-1"
+                  >
+                    <Icon name="trash-2" className="w-3.5 h-3.5" /> Kustuta rida
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                      Toidukord
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {MEAL_TYPES.map((m) => (
+                        <button
+                          type="button"
+                          key={m.id}
+                          onClick={() =>
+                            setEditingFoodEntry({ ...editingFoodEntry, meal: m.id })
+                          }
+                          className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition ${
+                            editingFoodEntry.meal === m.id
+                              ? 'bg-emerald-600 text-white'
+                              : pillInactiveCls
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                      Toiduaine nimetus
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingFoodEntry.name}
+                      onChange={(e) =>
+                        setEditingFoodEntry({ ...editingFoodEntry, name: e.target.value })
+                      }
+                      className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                        Kogus (grammides)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={editingFoodEntry.grams}
+                        onChange={(e) => handleEditGramsChange(e.target.value)}
+                        className={`w-full px-3 py-2 text-sm border rounded-xl font-bold ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                        Kalorid (kcal)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        required
+                        value={editingFoodEntry.kcal}
+                        onChange={(e) =>
+                          setEditingFoodEntry({ ...editingFoodEntry, kcal: e.target.value })
+                        }
+                        className={`w-full px-3 py-2 text-sm border rounded-xl font-bold text-emerald-500 ${inputCls}`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-blue-500 mb-1">
+                        Valgud (g)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={editingFoodEntry.protein}
+                        onChange={(e) =>
+                          setEditingFoodEntry({ ...editingFoodEntry, protein: e.target.value })
+                        }
+                        className={`w-full px-2.5 py-1.5 text-xs border rounded-xl ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-amber-500 mb-1">
+                        Rasvad (g)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={editingFoodEntry.fat}
+                        onChange={(e) =>
+                          setEditingFoodEntry({ ...editingFoodEntry, fat: e.target.value })
+                        }
+                        className={`w-full px-2.5 py-1.5 text-xs border rounded-xl ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-purple-500 mb-1">
+                        Süsivesikud (g)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={editingFoodEntry.carbs}
+                        onChange={(e) =>
+                          setEditingFoodEntry({ ...editingFoodEntry, carbs: e.target.value })
+                        }
+                        className={`w-full px-2.5 py-1.5 text-xs border rounded-xl ${inputCls}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingFoodEntry(null)}
+                    className={`flex-1 py-2.5 rounded-xl text-sm font-semibold ${pillInactiveCls}`}
+                  >
+                    Loobu
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold"
+                  >
+                    Salvesta muudatused
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
           {/* OMA TOIDUAINE MODAAL */}
           {showCustomFoodModal && (
