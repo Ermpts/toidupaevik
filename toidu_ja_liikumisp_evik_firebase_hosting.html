@@ -1,0 +1,2378 @@
+<!DOCTYPE html>
+<html lang="et">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#059669" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Toidu- ja liikumispäevik</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+</head>
+<body class="antialiased selection:bg-emerald-500 selection:text-white">
+  <div id="root"></div>
+
+  <!-- React 18, ReactDOM, Babel Standalone & Lucide React UMD -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Firebase 10.14.1 Compat SDK (töötab otse ühes HTML failis ilma build-tööriistadeta) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // --- LIHTNE LUCIEDE IKoonide KOMPONENT ---
+    function Icon({ name, className = 'w-4 h-4' }) {
+      const ref = useRef(null);
+      useEffect(() => {
+        if (ref.current && window.lucide && window.lucide.icons[name]) {
+          const iconNode = window.lucide.icons[name];
+          const svg = window.lucide.createElement(iconNode);
+          svg.setAttribute('class', className);
+          ref.current.innerHTML = '';
+          ref.current.appendChild(svg);
+        }
+      }, [name, className]);
+      return <span ref={ref} className="inline-flex items-center justify-center shrink-0" />;
+    }
+
+    // --- FIREBASE VAIKIMISI SEADISTUS ('toidupaevik') ---
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: 'AIzaSyB5faTwUH_viqskZtCx5_F8aB7vBU0-sUw',
+      authDomain: 'toidupaevik.firebaseapp.com',
+      projectId: 'toidupaevik',
+      storageBucket: 'toidupaevik.firebasestorage.app',
+      messagingSenderId: '705674601517',
+      appId: '1:705674601517:web:8a0f871fd84ad2c9b9c4a4',
+    };
+
+    const APP_ID = 'toidupaevik';
+
+    function hasValidFirebaseConfig(cfg) {
+      return Boolean(cfg && cfg.apiKey && cfg.projectId);
+    }
+
+    // --- EESTI PÕHITOIDUAINED (100 G KOHTA) ---
+    const INITIAL_ESTONIAN_FOODS = [
+      { id: 'ee-1', name: 'Rukkileib (täistera)', kcal: 230, protein: 7.5, fat: 1.5, carbs: 44.0, defaultGrams: 40 },
+      { id: 'ee-2', name: 'Kodujuust 4-5%', kcal: 105, protein: 12.0, fat: 4.5, carbs: 3.5, defaultGrams: 100 },
+      { id: 'ee-3', name: 'Kodujuust rasvata / 2%', kcal: 82, protein: 13.0, fat: 2.0, carbs: 3.0, defaultGrams: 100 },
+      { id: 'ee-4', name: 'Kanamuna (keedetud/praetud)', kcal: 155, protein: 12.6, fat: 10.6, carbs: 1.1, defaultGrams: 60 },
+      { id: 'ee-5', name: 'Soolalõhe / külmsuitsuforell', kcal: 195, protein: 20.0, fat: 12.5, carbs: 0.5, defaultGrams: 50 },
+      { id: 'ee-6', name: 'Kanafilee (küpsetatud)', kcal: 165, protein: 31.0, fat: 3.6, carbs: 0.0, defaultGrams: 150 },
+      { id: 'ee-7', name: 'Kohupiim maitsestamata (5%)', kcal: 121, protein: 16.0, fat: 5.0, carbs: 3.2, defaultGrams: 150 },
+      { id: 'ee-8', name: 'Kreeka jogurt (4%)', kcal: 85, protein: 8.5, fat: 4.0, carbs: 4.0, defaultGrams: 150 },
+      { id: 'ee-9', name: 'Kaerahelbed (kuivaine)', kcal: 370, protein: 13.0, fat: 6.5, carbs: 61.0, defaultGrams: 60 },
+      { id: 'ee-10', name: 'Tatar (kuivaine)', kcal: 343, protein: 12.6, fat: 3.3, carbs: 68.0, defaultGrams: 70 },
+      { id: 'ee-11', name: 'Kartul (keedetud)', kcal: 77, protein: 2.0, fat: 0.1, carbs: 17.0, defaultGrams: 200 },
+      { id: 'ee-12', name: 'Juust (Eesti / Edam 25%)', kcal: 335, protein: 25.0, fat: 25.0, carbs: 0.5, defaultGrams: 30 },
+      { id: 'ee-13', name: 'Või (82%)', kcal: 740, protein: 0.6, fat: 82.0, carbs: 0.7, defaultGrams: 10 },
+      { id: 'ee-14', name: 'Oliiviõli / rapsiõli', kcal: 884, protein: 0.0, fat: 100.0, carbs: 0.0, defaultGrams: 5 },
+      { id: 'ee-15', name: 'Värske kurk', kcal: 15, protein: 0.7, fat: 0.1, carbs: 3.0, defaultGrams: 100 },
+      { id: 'ee-16', name: 'Tomat', kcal: 18, protein: 0.9, fat: 0.2, carbs: 3.9, defaultGrams: 100 },
+      { id: 'ee-17', name: 'Banaan', kcal: 89, protein: 1.1, fat: 0.3, carbs: 22.8, defaultGrams: 120 },
+      { id: 'ee-18', name: 'Õun (kodumaine)', kcal: 52, protein: 0.3, fat: 0.2, carbs: 13.8, defaultGrams: 150 },
+    ];
+
+    const MEAL_TYPES = [
+      { id: 'hommik', label: 'Hommikusöök' },
+      { id: 'louna', label: 'Lõunasöök' },
+      { id: 'ohtu', label: 'Õhtusöök' },
+      { id: 'vahepala', label: 'Vahepala' },
+    ];
+
+    const getTodayStr = () => {
+      const d = new Date();
+      const offset = d.getTimezoneOffset();
+      const local = new Date(d.getTime() - offset * 60 * 1000);
+      return local.toISOString().split('T')[0];
+    };
+
+    const shiftDateStr = (dateStr, deltaDays) => {
+      const [y, m, d] = dateStr.split('-').map(Number);
+      const dt = new Date(y, m - 1, d + deltaDays);
+      const yy = dt.getFullYear();
+      const mm = String(dt.getMonth() + 1).padStart(2, '0');
+      const dd = String(dt.getDate()).padStart(2, '0');
+      return `${yy}-${mm}-${dd}`;
+    };
+
+    const formatDateEt = (dateStr) => {
+      const today = getTodayStr();
+      if (dateStr === today) return 'Täna';
+      if (dateStr === shiftDateStr(today, -1)) return 'Eile';
+      const [y, m, d] = dateStr.split('-');
+      return `${d}.${m}.${y}`;
+    };
+
+    const generateRoomCode = () => {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = 'PERE-';
+      for (let i = 0; i < 4; i++) {
+        code += chars[Math.floor(Math.random() * chars.length)];
+      }
+      return code;
+    };
+
+    function copyTextFallback(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+      const el = document.createElement('textarea');
+      el.value = text;
+      el.setAttribute('readonly', '');
+      el.style.position = 'absolute';
+      el.style.left = '-9999px';
+      document.body.appendChild(el);
+      el.select();
+      try {
+        document.execCommand('copy');
+      } catch (e) {}
+      document.body.removeChild(el);
+    }
+
+    function App() {
+      // --- TEEMA SEISUND (SÜSTEEM / HELE / TUME) ---
+      const [themePreference, setThemePreference] = useState(() => {
+        try {
+          return localStorage.getItem('toidu-paevik-theme') || 'system';
+        } catch {
+          return 'system';
+        }
+      });
+      const [systemPrefersDark, setSystemPrefersDark] = useState(() => {
+        if (typeof window !== 'undefined' && window.matchMedia) {
+          return window.matchMedia('(prefers-color-scheme: dark)').matches;
+        }
+        return false;
+      });
+
+      useEffect(() => {
+        if (!window.matchMedia) return;
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        const handler = (e) => setSystemPrefersDark(e.matches);
+        mq.addEventListener('change', handler);
+        return () => mq.removeEventListener('change', handler);
+      }, []);
+
+      const handleSetTheme = (mode) => {
+        setThemePreference(mode);
+        try {
+          localStorage.setItem('toidu-paevik-theme', mode);
+        } catch {}
+      };
+
+      const isDark =
+        themePreference === 'dark' || (themePreference === 'system' && systemPrefersDark);
+
+      // --- FIREBASE SEADISTUS ---
+      const [activeFirebaseConfig, setActiveFirebaseConfig] = useState(() => {
+        try {
+          const saved = localStorage.getItem('toidu-paevik-fb-config');
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (hasValidFirebaseConfig(parsed)) return parsed;
+          }
+        } catch {}
+        return DEFAULT_FIREBASE_CONFIG;
+      });
+
+      const [fbState, setFbState] = useState({ auth: null, db: null, ready: false });
+      const [cloudError, setCloudError] = useState('');
+
+      // --- NAVIGEERIMINE JA AUTENTIMINE ---
+      const [user, setUser] = useState(null);
+      const [authLoading, setAuthLoading] = useState(true);
+      const [activeTab, setActiveTab] = useState('tana');
+      const [addSubTab, setAddSubTab] = useState('toit');
+      const [selectedDate, setSelectedDate] = useState(getTodayStr());
+      const [toast, setToast] = useState(null);
+
+      const showToast = (message, type = 'success') => {
+        setToast({ message, type });
+        setTimeout(() => setToast(null), 3500);
+      };
+
+      // --- PROFIIL JA PERERUUM ---
+      const [memberRole, setMemberRole] = useState(() => {
+        try {
+          return localStorage.getItem('toidu-paevik-role') || 'mina';
+        } catch {
+          return 'mina';
+        }
+      });
+
+      const [profile, setProfile] = useState({
+        displayName: 'Mina',
+        baseCalories: 2000,
+        targetProtein: 150,
+        targetFat: 65,
+        targetCarbs: 200,
+        addActivityCalories: true,
+        activityCalorieMultiplier: 1.0,
+        roomCode: 'PERE-2026',
+      });
+
+      const [foodLogs, setFoodLogs] = useState([]);
+      const [activityLogs, setActivityLogs] = useState([]);
+      const [sharedFoods, setSharedFoods] = useState([]);
+      const [roomMembers, setRoomMembers] = useState([]);
+      const [roomEntries, setRoomEntries] = useState([]);
+      const [partnerFilter, setPartnerFilter] = useState('all');
+
+      const handleSelectRole = (role) => {
+        setMemberRole(role);
+        try {
+          localStorage.setItem('toidu-paevik-role', role);
+        } catch {}
+        const existingMember = roomMembers.find(
+          (m) => (m.role || (m.id && m.id.endsWith('_naine') ? 'naine' : 'mina')) === role
+        );
+        setProfile((prev) => ({
+          ...prev,
+          displayName: existingMember?.displayName || (role === 'naine' ? 'Partner' : 'Mina'),
+        }));
+      };
+
+      // --- TOIDU LISAMISE OLEKUD ---
+      const [selectedMeal, setSelectedMeal] = useState('hommik');
+      const [foodSearch, setFoodSearch] = useState('');
+      const [selectedFoodItem, setSelectedFoodItem] = useState(null);
+      const [gramsInput, setGramsInput] = useState('100');
+      const [showCustomFoodModal, setShowCustomFoodModal] = useState(false);
+      const [newFoodForm, setNewFoodForm] = useState({
+        name: '',
+        kcal: '',
+        protein: '',
+        fat: '',
+        carbs: '',
+      });
+
+      // --- TALDRIKU PILT (GEMINI AI) ---
+      const [plateImageBase64, setPlateImageBase64] = useState(null);
+      const [plateMimeType, setPlateMimeType] = useState('image/jpeg');
+      const [plateNotes, setPlateNotes] = useState('');
+      const [geminiApiKey, setGeminiApiKey] = useState(() => {
+        try {
+          return localStorage.getItem('toidu-paevik-gemini-key') || '';
+        } catch {
+          return '';
+        }
+      });
+      const [analyzingPlate, setAnalyzingPlate] = useState(false);
+      const [plateAnalysisResult, setPlateAnalysisResult] = useState(null);
+
+      // --- VÖÖTKOODI SKÄNNER ---
+      const [barcodeInput, setBarcodeInput] = useState('');
+      const [scanningCamera, setScanningCamera] = useState(false);
+      const [barcodeLoading, setBarcodeLoading] = useState(false);
+      const [barcodeProduct, setBarcodeProduct] = useState(null);
+      const [barcodeGrams, setBarcodeGrams] = useState('100');
+      const videoRef = useRef(null);
+      const scanIntervalRef = useRef(null);
+
+      // --- GARMIN LIIKUMINE ---
+      const [activityForm, setActivityForm] = useState({
+        type: 'Käimine (Garmin)',
+        durationMin: '60',
+        distanceKm: '6.2',
+        calories: '482',
+      });
+
+      const [joinRoomInput, setJoinRoomInput] = useState('');
+      const [configEditorText, setConfigEditorText] = useState(() =>
+        JSON.stringify(activeFirebaseConfig, null, 2)
+      );
+      const [showConfigEditor, setShowConfigEditor] = useState(false);
+
+      // --- 1. KÄIVITA FIREBASE ---
+      useEffect(() => {
+        let isMounted = true;
+        if (!hasValidFirebaseConfig(activeFirebaseConfig) || !window.firebase) {
+          setUser({ uid: 'local-user', isAnonymous: true });
+          setAuthLoading(false);
+          return;
+        }
+
+        try {
+          const appName = `toidupaevik-${activeFirebaseConfig.projectId}`;
+          const existing = firebase.apps.find((a) => a.name === appName);
+          const app = existing || firebase.initializeApp(activeFirebaseConfig, appName);
+          const auth = firebase.auth(app);
+          const db = firebase.firestore(app);
+
+          setFbState({ auth, db, ready: true });
+          setCloudError('');
+
+          const unsub = auth.onAuthStateChanged(async (currentUser) => {
+            if (!isMounted) return;
+            if (currentUser) {
+              setUser(currentUser);
+              setAuthLoading(false);
+            } else {
+              try {
+                await auth.signInAnonymously();
+              } catch (err) {
+                setCloudError(
+                  err?.code === 'auth/operation-not-allowed'
+                    ? 'Lülita Firebase konsoolis Authentication alt sisse Anonymous sisselogimine.'
+                    : `Autentimise viga: ${err.message}`
+                );
+                setUser({ uid: 'local-fallback', isAnonymous: true });
+                setAuthLoading(false);
+              }
+            }
+          });
+
+          return () => {
+            isMounted = false;
+            unsub();
+          };
+        } catch (err) {
+          setCloudError(`Firebase viga: ${err.message}`);
+          setUser({ uid: 'local-fallback', isAnonymous: true });
+          setAuthLoading(false);
+        }
+      }, [activeFirebaseConfig]);
+
+      // --- 2. LAE PROFIIL FIRESTORE'IST ---
+      useEffect(() => {
+        const db = fbState.db;
+        if (!user || !db) return;
+
+        const room = (profile.roomCode || 'PERE-2026').trim().toUpperCase();
+        const memberDocId = `${room}_${memberRole}`;
+        const memberRef = db
+          .collection('artifacts')
+          .doc(APP_ID)
+          .collection('public')
+          .doc('data')
+          .collection('roomMembers')
+          .doc(memberDocId);
+
+        const unsub = memberRef.onSnapshot(
+          async (snap) => {
+            if (snap.exists) {
+              const data = snap.data();
+              setProfile((prev) => ({
+                ...prev,
+                ...data,
+                roomCode: room,
+                displayName: data.displayName || (memberRole === 'naine' ? 'Partner' : 'Mina'),
+              }));
+            } else if (memberRole === 'mina') {
+              const initialProfile = {
+                role: 'mina',
+                roomCode: room,
+                displayName: 'Mina',
+                baseCalories: 2000,
+                targetProtein: 150,
+                targetFat: 65,
+                targetCarbs: 200,
+                addActivityCalories: true,
+                activityCalorieMultiplier: 1.0,
+                updatedAt: Date.now(),
+              };
+              await memberRef.set(initialProfile, { merge: true });
+              setProfile(initialProfile);
+            }
+          },
+          (err) => {
+            setCloudError(
+              err?.code === 'permission-denied'
+                ? 'Firestore ligipääs puudub: kontrolli Firebase konsoolis Firestore reegleid.'
+                : `Andmebaasi viga: ${err.message}`
+            );
+          }
+        );
+
+        return () => unsub();
+      }, [user, fbState, memberRole, profile.roomCode]);
+
+      // --- 3. SÜNKROONI PERERUUMI ANDMED ---
+      useEffect(() => {
+        const db = fbState.db;
+        if (!user || !db || !profile.roomCode) return;
+
+        const room = profile.roomCode.trim().toUpperCase();
+        const baseRef = db.collection('artifacts').doc(APP_ID).collection('public').doc('data');
+
+        const unsubMembers = baseRef.collection('roomMembers').onSnapshot((snap) => {
+          const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          setRoomMembers(all.filter((m) => m.roomCode === room));
+        });
+
+        const unsubFoods = baseRef.collection('sharedFoods').onSnapshot((snap) => {
+          const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          setSharedFoods(all.filter((f) => f.roomCode === room));
+        });
+
+        const unsubEntries = baseRef.collection('roomEntries').onSnapshot((snap) => {
+          const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          const filtered = all
+            .filter((entry) => entry.roomCode === room)
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          setRoomEntries(filtered);
+
+          const isCurrentMember = (e) =>
+            e.memberRole ? e.memberRole === memberRole : memberRole === 'mina';
+
+          setFoodLogs(filtered.filter((e) => e.entryType === 'food' && isCurrentMember(e)));
+          setActivityLogs(filtered.filter((e) => e.entryType === 'activity' && isCurrentMember(e)));
+        });
+
+        return () => {
+          unsubMembers();
+          unsubFoods();
+          unsubEntries();
+        };
+      }, [user, fbState, profile.roomCode, memberRole]);
+
+      // --- PARTNERI PROFIILI HALDUS ---
+      const handleDeletePartnerProfile = async () => {
+        const room = (profile.roomCode || 'PERE-2026').trim().toUpperCase();
+        if (memberRole === 'naine') handleSelectRole('mina');
+        if (fbState.db) {
+          try {
+            await fbState.db
+              .collection('artifacts')
+              .doc(APP_ID)
+              .collection('public')
+              .doc('data')
+              .collection('roomMembers')
+              .doc(`${room}_naine`)
+              .delete();
+            showToast('Partneri profiil on eemaldatud.');
+          } catch {
+            showToast('Eemaldamine ebaõnnestus.', 'error');
+          }
+        }
+      };
+
+      const handleActivatePartnerProfile = async () => {
+        const room = (profile.roomCode || 'PERE-2026').trim().toUpperCase();
+        const partnerProfile = {
+          role: 'naine',
+          roomCode: room,
+          displayName: 'Partner',
+          baseCalories: 1800,
+          targetProtein: 120,
+          targetFat: 60,
+          targetCarbs: 180,
+          addActivityCalories: true,
+          activityCalorieMultiplier: 1.0,
+          updatedAt: Date.now(),
+        };
+        if (fbState.db) {
+          try {
+            await fbState.db
+              .collection('artifacts')
+              .doc(APP_ID)
+              .collection('public')
+              .doc('data')
+              .collection('roomMembers')
+              .doc(`${room}_naine`)
+              .set(partnerProfile, { merge: true });
+          } catch {}
+        }
+        handleSelectRole('naine');
+        setProfile(partnerProfile);
+        showToast('Partneri profiil loodud! Muuda nimi ja salvesta.');
+      };
+
+      // --- PÄEVA ARVUTUSED ---
+      const dayFoodLogs = foodLogs.filter((item) => item.date === selectedDate);
+      const dayActivityLogs = activityLogs.filter((item) => item.date === selectedDate);
+
+      const consumedKcal = Math.round(
+        dayFoodLogs.reduce((sum, item) => sum + (Number(item.kcal) || 0), 0)
+      );
+      const consumedProtein = Math.round(
+        dayFoodLogs.reduce((sum, item) => sum + (Number(item.protein) || 0), 0)
+      );
+      const consumedFat = Math.round(
+        dayFoodLogs.reduce((sum, item) => sum + (Number(item.fat) || 0), 0)
+      );
+      const consumedCarbs = Math.round(
+        dayFoodLogs.reduce((sum, item) => sum + (Number(item.carbs) || 0), 0)
+      );
+
+      const rawActivityKcal = Math.round(
+        dayActivityLogs.reduce((sum, item) => sum + (Number(item.calories) || 0), 0)
+      );
+      const effectiveMultiplier = profile.addActivityCalories
+        ? Number(profile.activityCalorieMultiplier ?? 1)
+        : 0;
+      const addedActivityKcal = Math.round(rawActivityKcal * effectiveMultiplier);
+
+      const totalGoalKcal = (Number(profile.baseCalories) || 2000) + addedActivityKcal;
+      const remainingKcal = totalGoalKcal - consumedKcal;
+      const calorieProgressPct = Math.min(
+        100,
+        Math.round((consumedKcal / Math.max(1, totalGoalKcal)) * 100)
+      );
+
+      // --- GOOGLE SISSELOGIMINE ---
+      const handleGoogleLogin = async () => {
+        if (!fbState.auth) return;
+        try {
+          const provider = new firebase.auth.GoogleAuthProvider();
+          const result = await fbState.auth.signInWithPopup(provider);
+          if (result.user?.displayName) {
+            setProfile((prev) => ({
+              ...prev,
+              displayName: result.user.displayName.split(' ')[0],
+            }));
+          }
+          showToast('Oled Google kontoga sisse logitud!');
+        } catch (err) {
+          showToast('Google sisselogimine ei õnnestunud: ' + err.message, 'error');
+        }
+      };
+
+      const handleLogout = async () => {
+        if (!fbState.auth) return;
+        try {
+          await fbState.auth.signOut();
+          showToast('Välja logitud.');
+        } catch {
+          showToast('Väljalogimine ebaõnnestus.', 'error');
+        }
+      };
+
+      // --- SALVESTA SEADED ---
+      const handleSaveSettings = async (e) => {
+        e.preventDefault();
+        const room = (profile.roomCode || generateRoomCode()).trim().toUpperCase();
+        const cleanProfile = {
+          ...profile,
+          role: memberRole,
+          baseCalories: Math.max(800, Number(profile.baseCalories) || 2000),
+          targetProtein: Math.max(0, Number(profile.targetProtein) || 0),
+          targetFat: Math.max(0, Number(profile.targetFat) || 0),
+          targetCarbs: Math.max(0, Number(profile.targetCarbs) || 0),
+          roomCode: room,
+          updatedAt: Date.now(),
+        };
+        setProfile(cleanProfile);
+
+        if (!fbState.db) {
+          showToast('Seaded salvestatud kohalikku seanssi.');
+          return;
+        }
+
+        try {
+          await fbState.db
+            .collection('artifacts')
+            .doc(APP_ID)
+            .collection('public')
+            .doc('data')
+            .collection('roomMembers')
+            .doc(`${room}_${memberRole}`)
+            .set(cleanProfile, { merge: true });
+          showToast('Seaded pilve salvestatud!');
+        } catch {
+          showToast('Seadete salvestamine ebaõnnestus.', 'error');
+        }
+      };
+
+      // --- LISA JA KUSTUTA TOIT ---
+      const logFoodEntry = async ({ name, meal, grams, kcal, protein, fat, carbs }) => {
+        const entryPayload = {
+          date: selectedDate,
+          meal,
+          name,
+          grams: Math.round(Number(grams) || 0),
+          kcal: Math.round(Number(kcal) || 0),
+          protein: Math.round((Number(protein) || 0) * 10) / 10,
+          fat: Math.round((Number(fat) || 0) * 10) / 10,
+          carbs: Math.round((Number(carbs) || 0) * 10) / 10,
+          createdAt: Date.now(),
+        };
+
+        if (!fbState.db) {
+          const localId = `local-${Date.now()}`;
+          setFoodLogs((prev) => [...prev, { id: localId, ...entryPayload }]);
+          showToast(`Lisatud: ${name} (${entryPayload.kcal} kcal)`);
+          return;
+        }
+
+        try {
+          const room = (profile.roomCode || 'PERE-2026').trim().toUpperCase();
+          await fbState.db
+            .collection('artifacts')
+            .doc(APP_ID)
+            .collection('public')
+            .doc('data')
+            .collection('roomEntries')
+            .add({
+              ...entryPayload,
+              entryType: 'food',
+              roomCode: room,
+              memberRole,
+              uid: user?.uid || 'anon',
+              authorName: profile.displayName || (memberRole === 'naine' ? 'Partner' : 'Mina'),
+            });
+          showToast(`Lisatud ja sünkroonitud: ${name} (${entryPayload.kcal} kcal)`);
+        } catch {
+          showToast('Toidu lisamine ebaõnnestus.', 'error');
+        }
+      };
+
+      const handleDeleteFoodLog = async (id) => {
+        if (!fbState.db) {
+          setFoodLogs((prev) => prev.filter((f) => f.id !== id));
+          return;
+        }
+        try {
+          await fbState.db
+            .collection('artifacts')
+            .doc(APP_ID)
+            .collection('public')
+            .doc('data')
+            .collection('roomEntries')
+            .doc(id)
+            .delete();
+          showToast('Toidukirje kustutatud.');
+        } catch {
+          showToast('Kustutamine ebaõnnestus.', 'error');
+        }
+      };
+
+      const handleCreateCustomFood = async (e) => {
+        e.preventDefault();
+        if (!newFoodForm.name.trim()) return;
+        const foodItem = {
+          roomCode: (profile.roomCode || 'PERE-2026').trim().toUpperCase(),
+          name: newFoodForm.name.trim(),
+          kcal: Number(newFoodForm.kcal) || 0,
+          protein: Number(newFoodForm.protein) || 0,
+          fat: Number(newFoodForm.fat) || 0,
+          carbs: Number(newFoodForm.carbs) || 0,
+          defaultGrams: 100,
+          createdBy: profile.displayName,
+          createdAt: Date.now(),
+        };
+
+        if (fbState.db) {
+          try {
+            await fbState.db
+              .collection('artifacts')
+              .doc(APP_ID)
+              .collection('public')
+              .doc('data')
+              .collection('sharedFoods')
+              .add(foodItem);
+          } catch {}
+        }
+        setNewFoodForm({ name: '', kcal: '', protein: '', fat: '', carbs: '' });
+        setShowCustomFoodModal(false);
+        showToast('Uus toiduaine lisatud ühisesse nimekirja!');
+      };
+
+      // --- LISA JA KUSTUTA GARMIN LIIKUMINE ---
+      const handleAddActivity = async (e) => {
+        e.preventDefault();
+        const cals = Number(activityForm.calories) || 0;
+        if (cals <= 0) {
+          showToast('Sisesta palun liikumise kalorid.', 'error');
+          return;
+        }
+        const actPayload = {
+          date: selectedDate,
+          type: activityForm.type.trim() || 'Liikumine',
+          durationMin: Number(activityForm.durationMin) || 0,
+          distanceKm: Number(activityForm.distanceKm) || 0,
+          calories: Math.round(cals),
+          createdAt: Date.now(),
+        };
+
+        if (fbState.db) {
+          try {
+            const room = (profile.roomCode || 'PERE-2026').trim().toUpperCase();
+            await fbState.db
+              .collection('artifacts')
+              .doc(APP_ID)
+              .collection('public')
+              .doc('data')
+              .collection('roomEntries')
+              .add({
+                ...actPayload,
+                entryType: 'activity',
+                roomCode: room,
+                memberRole,
+                uid: user?.uid || 'anon',
+                authorName: profile.displayName || (memberRole === 'naine' ? 'Partner' : 'Mina'),
+              });
+            showToast(`Liikumine salvestatud (+${actPayload.calories} kcal)!`);
+            setActiveTab('tana');
+          } catch {
+            showToast('Liikumise lisamine ebaõnnestus.', 'error');
+          }
+        }
+      };
+
+      const handleDeleteActivity = async (id) => {
+        if (!fbState.db) return;
+        try {
+          await fbState.db
+            .collection('artifacts')
+            .doc(APP_ID)
+            .collection('public')
+            .doc('data')
+            .collection('roomEntries')
+            .doc(id)
+            .delete();
+          showToast('Liikumine kustutatud.');
+        } catch {
+          showToast('Kustutamine ebaõnnestus.', 'error');
+        }
+      };
+
+      // --- TALDRIKU PILDI AI ANALÜÜS ---
+      const handlePlateFileChange = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setPlateMimeType(file.type || 'image/jpeg');
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const res = reader.result;
+          if (typeof res === 'string') {
+            setPlateImageBase64(res.split(',')[1]);
+            setPlateAnalysisResult(null);
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+
+      const handleAnalyzePlateWithAI = async () => {
+        if (!plateImageBase64) return;
+        if (!geminiApiKey.trim()) {
+          showToast('Sisesta Seadete alla oma tasuta Gemini API võti pildituvastuseks.', 'error');
+          return;
+        }
+        setAnalyzingPlate(true);
+        setPlateAnalysisResult(null);
+        const prompt = `Oled Eesti toitumisnõustaja. Analüüsi pildil olevat taldrikutäit toitu. ${
+          plateNotes.trim()
+            ? `Kasutaja kaalus ja kirjeldas komponente järgmiselt: "${plateNotes.trim()}". Kasuta täpselt neid gramme arvutamisel.`
+            : 'Hinda iga taldrikul oleva komponendi ligikaudne kaal grammides.'
+        } Tagasta AINULT puhas JSON järgmises vormingus:
+{
+  "items": [
+    { "name": "Toiduaine nimi eesti keeles", "grams": 100, "kcal": 150, "protein": 12, "fat": 8, "carbs": 5 }
+  ],
+  "summary": "Lühike eestikeelne kokkuvõte"
+}`;
+
+        try {
+          const response = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+              geminiApiKey.trim()
+            )}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      { text: prompt },
+                      { inlineData: { mimeType: plateMimeType, data: plateImageBase64 } },
+                    ],
+                  },
+                ],
+                generationConfig: { responseMimeType: 'application/json' },
+              }),
+            }
+          );
+          if (!response.ok) throw new Error('API viga');
+          const data = await response.json();
+          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+          const parsed = JSON.parse(rawText);
+          if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+            setPlateAnalysisResult(parsed);
+          } else {
+            throw new Error('Komponente ei tuvastatud');
+          }
+        } catch {
+          showToast('Pildi analüüs ebaõnnestus. Kontrolli API võtit või proovi uuesti.', 'error');
+        } finally {
+          setAnalyzingPlate(false);
+        }
+      };
+
+      const handleSaveAnalyzedPlate = async () => {
+        if (!plateAnalysisResult?.items) return;
+        for (const item of plateAnalysisResult.items) {
+          await logFoodEntry({
+            name: item.name,
+            meal: selectedMeal,
+            grams: Number(item.grams) || 100,
+            kcal: Number(item.kcal) || 0,
+            protein: Number(item.protein) || 0,
+            fat: Number(item.fat) || 0,
+            carbs: Number(item.carbs) || 0,
+          });
+        }
+        setPlateAnalysisResult(null);
+        setPlateImageBase64(null);
+        setPlateNotes('');
+        setActiveTab('tana');
+      };
+
+      // --- VÖÖTKOODI SKÄNNER ---
+      const lookupBarcode = async (code) => {
+        const cleanCode = code.trim();
+        if (!cleanCode) return;
+        setBarcodeLoading(true);
+        setBarcodeProduct(null);
+        try {
+          const res = await fetch(
+            `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(cleanCode)}.json`
+          );
+          const data = await res.json();
+          if (data.status === 1 && data.product) {
+            const p = data.product;
+            const n = p.nutriments || {};
+            const kcal100 =
+              Number(n['energy-kcal_100g']) ||
+              (Number(n['energy_100g']) ? Math.round(Number(n['energy_100g']) / 4.184) : 0);
+            setBarcodeProduct({
+              code: cleanCode,
+              name: p.product_name_et || p.product_name || `Toode (${cleanCode})`,
+              brand: p.brands || '',
+              kcal: Math.round(kcal100),
+              protein: Math.round((Number(n.proteins_100g) || 0) * 10) / 10,
+              fat: Math.round((Number(n.fat_100g) || 0) * 10) / 10,
+              carbs: Math.round((Number(n.carbohydrates_100g) || 0) * 10) / 10,
+            });
+            setBarcodeGrams('100');
+          } else {
+            showToast('Seda triipkoodi ei leitud. Saad lisada oma toiduna.', 'error');
+          }
+        } catch {
+          showToast('Võrguviga triipkoodi otsimisel.', 'error');
+        } finally {
+          setBarcodeLoading(false);
+        }
+      };
+
+      const stopCameraScanner = () => {
+        if (scanIntervalRef.current) {
+          clearInterval(scanIntervalRef.current);
+          scanIntervalRef.current = null;
+        }
+        if (videoRef.current && videoRef.current.srcObject) {
+          videoRef.current.srcObject.getTracks().forEach((t) => t.stop());
+          videoRef.current.srcObject = null;
+        }
+        setScanningCamera(false);
+      };
+
+      const startCameraScanner = async () => {
+        if (!('BarcodeDetector' in window)) {
+          showToast('Sinu brauser ei toeta kaamera triipkoodilugejat. Sisesta number käsitsi.', 'error');
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'environment' },
+          });
+          setScanningCamera(true);
+          setTimeout(() => {
+            if (videoRef.current) {
+              videoRef.current.srcObject = stream;
+              videoRef.current.play();
+            }
+          }, 100);
+
+          const detector = new window.BarcodeDetector({
+            formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'],
+          });
+
+          scanIntervalRef.current = setInterval(async () => {
+            if (videoRef.current && videoRef.current.readyState === 4) {
+              try {
+                const barcodes = await detector.detect(videoRef.current);
+                if (barcodes.length > 0) {
+                  const detectedCode = barcodes[0].rawValue;
+                  setBarcodeInput(detectedCode);
+                  stopCameraScanner();
+                  lookupBarcode(detectedCode);
+                }
+              } catch {}
+            }
+          }, 600);
+        } catch {
+          showToast('Kaamera avamine ebaõnnestus.', 'error');
+        }
+      };
+
+      useEffect(() => () => stopCameraScanner(), []);
+
+      const handleApplyFirebaseConfig = () => {
+        try {
+          let cleaned = configEditorText.trim();
+          const match = cleaned.match(/\{[\s\S]*\}/);
+          if (match) {
+            cleaned = match[0].replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":');
+          }
+          const parsed = JSON.parse(cleaned);
+          if (!hasValidFirebaseConfig(parsed)) {
+            showToast('Vigane seadistus.', 'error');
+            return;
+          }
+          localStorage.setItem('toidu-paevik-fb-config', JSON.stringify(parsed));
+          setActiveFirebaseConfig(parsed);
+          setShowConfigEditor(false);
+          showToast(`Ühendatud projektiga ${parsed.projectId}!`);
+        } catch {
+          showToast('Koodi lugemine ebaõnnestus.', 'error');
+        }
+      };
+
+      const allFoods = [
+        ...sharedFoods.map((f) => ({ ...f, isCustom: true })),
+        ...INITIAL_ESTONIAN_FOODS,
+      ];
+      const filteredFoods = allFoods.filter((f) =>
+        f.name.toLowerCase().includes(foodSearch.toLowerCase())
+      );
+
+      // --- TEEMA STIILIKLASSID ---
+      const pageBgCls = isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-800';
+      const headerCls = isDark
+        ? 'bg-slate-900/95 border-slate-800 text-slate-100'
+        : 'bg-white border-slate-200 text-slate-900';
+      const cardCls = isDark
+        ? 'bg-slate-900 border-slate-800 text-slate-100'
+        : 'bg-white border-slate-200 text-slate-800';
+      const subCardCls = isDark
+        ? 'bg-slate-800/70 border-slate-700/80 text-slate-200'
+        : 'bg-slate-50 border-slate-200 text-slate-700';
+      const mutedTextCls = isDark ? 'text-slate-400' : 'text-slate-500';
+      const inputCls = isDark
+        ? 'bg-slate-800 border-slate-700 text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none'
+        : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400 focus:border-emerald-500 focus:outline-none';
+      const pillInactiveCls = isDark
+        ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+        : 'bg-slate-100 text-slate-600 hover:bg-slate-200';
+      const navBarCls = isDark ? 'bg-slate-900/95 border-slate-800' : 'bg-white border-slate-200';
+      const dividerCls = isDark ? 'divide-slate-800' : 'divide-slate-100';
+
+      if (authLoading) {
+        return (
+          <div className={`min-h-screen flex items-center justify-center ${pageBgCls}`}>
+            <div className="text-center space-y-3">
+              <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto" />
+              <p className={`text-sm font-medium ${mutedTextCls}`}>Laen toidupäevikut...</p>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className={`min-h-screen pb-24 font-sans transition-colors duration-200 ${pageBgCls}`}>
+          {/* TEAVITUS */}
+          {toast && (
+            <div
+              className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full shadow-lg text-sm font-medium flex items-center gap-2 transition-all ${
+                toast.type === 'error'
+                  ? 'bg-rose-600 text-white'
+                  : isDark
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-900 text-white'
+              }`}
+            >
+              <Icon
+                name={toast.type === 'error' ? 'alert-circle' : 'check'}
+                className="w-4 h-4"
+              />
+              <span>{toast.message}</span>
+            </div>
+          )}
+
+          {/* ÜLEMINE PÄIS */}
+          <header className={`border-b sticky top-0 z-30 transition-colors duration-200 ${headerCls}`}>
+            <div className="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
+              <div>
+                <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
+                  Toidu- ja liikumispäevik
+                </h1>
+                <p className={`text-xs flex items-center gap-1.5 ${mutedTextCls}`}>
+                  <span>{profile.displayName}</span>
+                  <span>•</span>
+                  <span className="font-mono text-emerald-500 font-semibold">{profile.roomCode}</span>
+                  {fbState.ready && !cloudError && (
+                    <span className="inline-flex items-center text-emerald-500" title="Pilv ühendatud">
+                      <Icon name="cloud" className="w-3 h-3" />
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => handleSetTheme(isDark ? 'light' : 'dark')}
+                  className={`p-2 rounded-xl border transition ${
+                    isDark
+                      ? 'bg-slate-800 border-slate-700 text-amber-300 hover:bg-slate-700'
+                      : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+                  }`}
+                  title={isDark ? 'Hele teema' : 'Tume teema'}
+                >
+                  <Icon name={isDark ? 'sun' : 'moon'} className="w-4 h-4" />
+                </button>
+
+                <div
+                  className={`flex items-center gap-1 rounded-xl p-1 ${
+                    isDark ? 'bg-slate-800' : 'bg-slate-100'
+                  }`}
+                >
+                  <button
+                    onClick={() => setSelectedDate(shiftDateStr(selectedDate, -1))}
+                    className={`p-1.5 rounded-lg transition ${
+                      isDark ? 'hover:bg-slate-700 text-slate-300' : 'hover:bg-white text-slate-600'
+                    }`}
+                  >
+                    <Icon name="chevron-left" className="w-4 h-4" />
+                  </button>
+                  <span className="px-2 text-xs font-semibold min-w-[72px] text-center">
+                    {formatDateEt(selectedDate)}
+                  </span>
+                  <button
+                    onClick={() => setSelectedDate(shiftDateStr(selectedDate, 1))}
+                    className={`p-1.5 rounded-lg transition ${
+                      isDark ? 'hover:bg-slate-700 text-slate-300' : 'hover:bg-white text-slate-600'
+                    }`}
+                  >
+                    <Icon name="chevron-right" className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </header>
+
+          {/* PÕHISISU */}
+          <main className="max-w-2xl mx-auto px-4 pt-4 space-y-4">
+            {cloudError && (
+              <div
+                className={`rounded-xl p-3 border text-xs flex items-center justify-between gap-2 ${
+                  isDark
+                    ? 'bg-rose-950/50 border-rose-800 text-rose-200'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name="alert-circle" className="w-4 h-4 text-rose-500" />
+                  <span>{cloudError}</span>
+                </span>
+                <button onClick={() => setActiveTab('seaded')} className="underline font-bold">
+                  Seaded
+                </button>
+              </div>
+            )}
+
+            {/* ==================== VAHELEHT 1: TÄNA ==================== */}
+            {activeTab === 'tana' && (
+              <>
+                <section className={`rounded-2xl p-5 shadow-sm border space-y-4 ${cardCls}`}>
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <span className={`text-xs font-medium uppercase tracking-wider ${mutedTextCls}`}>
+                        Päeva kaloraaž
+                      </span>
+                      <div className="mt-1 flex items-baseline gap-2">
+                        <span className="text-3xl font-extrabold">{consumedKcal}</span>
+                        <span className={`text-sm ${mutedTextCls}`}>/ {totalGoalKcal} kcal</span>
+                      </div>
+                    </div>
+                    <div
+                      className={`px-3 py-1.5 rounded-xl text-right ${
+                        remainingKcal >= 0
+                          ? isDark
+                            ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/60'
+                            : 'bg-emerald-50 text-emerald-700'
+                          : isDark
+                          ? 'bg-rose-950/80 text-rose-300 border border-rose-800/60'
+                          : 'bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      <div className="text-[11px] font-medium">
+                        {remainingKcal >= 0 ? 'Alles' : 'Üle eesmärgi'}
+                      </div>
+                      <div className="text-base font-bold">{Math.abs(remainingKcal)} kcal</div>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`w-full h-3 rounded-full overflow-hidden ${
+                      isDark ? 'bg-slate-800' : 'bg-slate-100'
+                    }`}
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        remainingKcal < 0 ? 'bg-rose-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${calorieProgressPct}%` }}
+                    />
+                  </div>
+
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 text-xs rounded-xl px-3 py-2 border ${subCardCls}`}
+                  >
+                    <span>
+                      Baas: <strong>{profile.baseCalories} kcal</strong>
+                    </span>
+                    <span className="flex items-center gap-1 text-amber-500 font-medium">
+                      <Icon name="flame" className="w-3.5 h-3.5" />
+                      Garmin liikumine: +{addedActivityKcal} kcal
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3 pt-1">
+                    <div
+                      className={`rounded-xl p-2.5 text-center border ${
+                        isDark ? 'bg-blue-950/40 border-blue-900/50' : 'bg-blue-50/70 border-blue-100'
+                      }`}
+                    >
+                      <div className="text-[11px] text-blue-500 font-semibold">Valgud</div>
+                      <div className="text-sm font-bold mt-0.5">
+                        {consumedProtein}g{' '}
+                        <span className={`text-xs font-normal ${mutedTextCls}`}>
+                          / {profile.targetProtein}g
+                        </span>
+                      </div>
+                    </div>
+                    <div
+                      className={`rounded-xl p-2.5 text-center border ${
+                        isDark
+                          ? 'bg-amber-950/40 border-amber-900/50'
+                          : 'bg-amber-50/70 border-amber-100'
+                      }`}
+                    >
+                      <div className="text-[11px] text-amber-500 font-semibold">Rasvad</div>
+                      <div className="text-sm font-bold mt-0.5">
+                        {consumedFat}g{' '}
+                        <span className={`text-xs font-normal ${mutedTextCls}`}>
+                          / {profile.targetFat}g
+                        </span>
+                      </div>
+                    </div>
+                    <div
+                      className={`rounded-xl p-2.5 text-center border ${
+                        isDark
+                          ? 'bg-purple-950/40 border-purple-900/50'
+                          : 'bg-purple-50/70 border-purple-100'
+                      }`}
+                    >
+                      <div className="text-[11px] text-purple-500 font-semibold">Süsivesikud</div>
+                      <div className="text-sm font-bold mt-0.5">
+                        {consumedCarbs}g{' '}
+                        <span className={`text-xs font-normal ${mutedTextCls}`}>
+                          / {profile.targetCarbs}g
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* LIIKUMINE */}
+                <section className={`rounded-2xl p-4 shadow-sm border space-y-3 ${cardCls}`}>
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold flex items-center gap-2">
+                      <Icon name="footprints" className="w-4 h-4 text-amber-500" />
+                      <span>Liikumine & Garmin ({rawActivityKcal} kcal)</span>
+                    </h2>
+                    <button
+                      onClick={() => {
+                        setAddSubTab('liikumine');
+                        setActiveTab('lisa');
+                      }}
+                      className="text-xs font-semibold text-emerald-500 hover:text-emerald-400 flex items-center gap-1"
+                    >
+                      <Icon name="plus" className="w-3.5 h-3.5" /> Lisa liikumine
+                    </button>
+                  </div>
+
+                  {dayActivityLogs.length === 0 ? (
+                    <p className={`text-xs py-2 ${mutedTextCls}`}>
+                      Sellel päeval pole veel liikumisi lisatud.
+                    </p>
+                  ) : (
+                    <div className={`divide-y ${dividerCls}`}>
+                      {dayActivityLogs.map((act) => (
+                        <div key={act.id} className="py-2.5 flex items-center justify-between text-sm">
+                          <div>
+                            <div className="font-medium">{act.type}</div>
+                            <div className={`text-xs ${mutedTextCls}`}>
+                              {act.durationMin > 0 ? `${act.durationMin} min` : ''}
+                              {act.durationMin > 0 && act.distanceKm > 0 ? ' • ' : ''}
+                              {act.distanceKm > 0 ? `${act.distanceKm} km` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-bold text-amber-500">+{act.calories} kcal</span>
+                            <button
+                              onClick={() => handleDeleteActivity(act.id)}
+                              className="p-1 text-slate-400 hover:text-rose-500"
+                            >
+                              <Icon name="trash-2" className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* TOIDUKORRAD */}
+                {MEAL_TYPES.map((meal) => {
+                  const items = dayFoodLogs.filter((f) => f.meal === meal.id);
+                  const mealKcal = Math.round(
+                    items.reduce((s, i) => s + (Number(i.kcal) || 0), 0)
+                  );
+                  return (
+                    <section
+                      key={meal.id}
+                      className={`rounded-2xl p-4 shadow-sm border space-y-2.5 ${cardCls}`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-bold">{meal.label}</h3>
+                          <span
+                            className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                              isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {mealKcal} kcal
+                          </span>
+                        </div>
+                        <button
+                          onClick={() => {
+                            setSelectedMeal(meal.id);
+                            setAddSubTab('toit');
+                            setActiveTab('lisa');
+                          }}
+                          className="text-xs font-semibold text-emerald-500 hover:text-emerald-400 flex items-center gap-1"
+                        >
+                          <Icon name="plus" className="w-3.5 h-3.5" /> Lisa
+                        </button>
+                      </div>
+
+                      {items.length === 0 ? (
+                        <p className={`text-xs ${mutedTextCls}`}>Toidukord on veel tühi.</p>
+                      ) : (
+                        <div className={`divide-y ${dividerCls}`}>
+                          {items.map((item) => (
+                            <div key={item.id} className="py-2 flex items-center justify-between text-sm">
+                              <div className="pr-2">
+                                <div className="font-medium">{item.name}</div>
+                                <div className={`text-xs ${mutedTextCls}`}>
+                                  {item.grams} g • V: {item.protein}g • R: {item.fat}g • SV: {item.carbs}g
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <span className="font-bold">{item.kcal} kcal</span>
+                                <button
+                                  onClick={() => handleDeleteFoodLog(item.id)}
+                                  className="p-1 text-slate-400 hover:text-rose-500"
+                                >
+                                  <Icon name="trash-2" className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </>
+            )}
+
+            {/* ==================== VAHELEHT 2: LISA ==================== */}
+            {activeTab === 'lisa' && (
+              <div className="space-y-4">
+                <div className={`grid grid-cols-4 gap-1.5 p-1.5 rounded-2xl border shadow-sm ${cardCls}`}>
+                  {[
+                    { id: 'toit', label: 'Toiduained', icon: 'utensils' },
+                    { id: 'pilt', label: 'Taldriku pilt', icon: 'camera' },
+                    { id: 'triipkood', label: 'Vöötkood', icon: 'scan-barcode' },
+                    { id: 'liikumine', label: 'Garmin', icon: 'footprints' },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => setAddSubTab(t.id)}
+                      className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl text-xs font-semibold gap-1 transition ${
+                        addSubTab === t.id
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : isDark
+                          ? 'text-slate-400 hover:bg-slate-800'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Icon name={t.icon} className="w-4 h-4" />
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {addSubTab !== 'liikumine' && (
+                  <div className={`p-3 rounded-2xl border flex items-center justify-between gap-2 ${cardCls}`}>
+                    <span className={`text-xs font-semibold ${mutedTextCls}`}>Toidukord:</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {MEAL_TYPES.map((m) => (
+                        <button
+                          key={m.id}
+                          onClick={() => setSelectedMeal(m.id)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                            selectedMeal === m.id ? 'bg-emerald-600 text-white' : pillInactiveCls
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {addSubTab === 'toit' && (
+                  <div className={`rounded-2xl p-4 border shadow-sm space-y-4 ${cardCls}`}>
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <span className={`absolute left-3 top-1/2 -translate-y-1/2 ${mutedTextCls}`}>
+                          <Icon name="search" className="w-4 h-4" />
+                        </span>
+                        <input
+                          type="text"
+                          value={foodSearch}
+                          onChange={(e) => setFoodSearch(e.target.value)}
+                          placeholder="Otsi Eesti toiduainet (nt rukkileib, kodujuust)..."
+                          className={`w-full pl-9 pr-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                        />
+                      </div>
+                      <button
+                        onClick={() => setShowCustomFoodModal(true)}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold shrink-0 flex items-center gap-1 transition ${
+                          isDark
+                            ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        <Icon name="plus" className="w-4 h-4" /> Oma toit
+                      </button>
+                    </div>
+
+                    {selectedFoodItem && (
+                      <div
+                        className={`rounded-xl p-4 border space-y-3 ${
+                          isDark
+                            ? 'bg-emerald-950/40 border-emerald-800/70'
+                            : 'bg-emerald-50/70 border-emerald-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <h4 className="font-bold text-sm">{selectedFoodItem.name}</h4>
+                            <p className={`text-xs ${mutedTextCls}`}>
+                              100 g: {selectedFoodItem.kcal} kcal (V: {selectedFoodItem.protein}g, R:{' '}
+                              {selectedFoodItem.fat}g, SV: {selectedFoodItem.carbs}g)
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => setSelectedFoodItem(null)}
+                            className={`text-xs underline ${mutedTextCls}`}
+                          >
+                            Sulge
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <div className="flex-1">
+                            <label className={`block text-[11px] font-semibold mb-1 ${mutedTextCls}`}>
+                              Kaalutud kogus (grammides)
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="3000"
+                              value={gramsInput}
+                              onChange={(e) => setGramsInput(e.target.value)}
+                              className={`w-full px-3 py-2 rounded-xl border text-sm font-bold ${inputCls}`}
+                            />
+                          </div>
+                          <div className="text-right pt-4">
+                            <div className="text-xs text-emerald-500 font-semibold">Kokku</div>
+                            <div className="text-lg font-extrabold text-emerald-500">
+                              {Math.round(
+                                (selectedFoodItem.kcal * (Number(gramsInput) || 0)) / 100
+                              )}{' '}
+                              kcal
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => {
+                            const g = Number(gramsInput) || 0;
+                            if (g <= 0) return;
+                            const factor = g / 100;
+                            logFoodEntry({
+                              name: selectedFoodItem.name,
+                              meal: selectedMeal,
+                              grams: g,
+                              kcal: selectedFoodItem.kcal * factor,
+                              protein: selectedFoodItem.protein * factor,
+                              fat: selectedFoodItem.fat * factor,
+                              carbs: selectedFoodItem.carbs * factor,
+                            });
+                            setSelectedFoodItem(null);
+                            setActiveTab('tana');
+                          }}
+                          className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold"
+                        >
+                          Lisa päevalogisse
+                        </button>
+                      </div>
+                    )}
+
+                    <div className={`divide-y max-h-[420px] overflow-y-auto ${dividerCls}`}>
+                      {filteredFoods.map((item) => (
+                        <button
+                          key={item.id}
+                          onClick={() => {
+                            setSelectedFoodItem(item);
+                            setGramsInput(String(item.defaultGrams || 100));
+                          }}
+                          className={`w-full py-2.5 px-2 text-left rounded-xl flex items-center justify-between transition ${
+                            isDark ? 'hover:bg-slate-800/80' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-sm font-semibold flex items-center gap-1.5">
+                              <span>{item.name}</span>
+                              {item.isCustom && (
+                                <span className="text-[10px] px-1.5 py-0.5 bg-amber-500/20 text-amber-500 rounded font-bold">
+                                  Pere oma
+                                </span>
+                              )}
+                            </div>
+                            <div className={`text-xs ${mutedTextCls}`}>
+                              100 g: V {item.protein}g • R {item.fat}g • SV {item.carbs}g
+                            </div>
+                          </div>
+                          <span className="text-xs font-bold text-emerald-500 shrink-0">
+                            {item.kcal} kcal
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {addSubTab === 'pilt' && (
+                  <div className={`rounded-2xl p-4 border shadow-sm space-y-4 ${cardCls}`}>
+                    <div className="space-y-1">
+                      <h3 className="font-bold text-base flex items-center gap-2">
+                        <Icon name="sparkles" className="w-4 h-4 text-emerald-500" />
+                        <span>Taldriku pildistamine ja kalorite arvutamine</span>
+                      </h3>
+                      <p className={`text-xs ${mutedTextCls}`}>
+                        Tee pilt taldrikust. Kui kaalusid komponendid ära, kirjuta kaalud alla.
+                      </p>
+                    </div>
+
+                    <label
+                      className={`flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-5 cursor-pointer transition ${
+                        isDark
+                          ? 'border-slate-700 hover:border-emerald-500 bg-slate-800/50'
+                          : 'border-slate-300 hover:border-emerald-500 bg-slate-50'
+                      }`}
+                    >
+                      <Icon name="camera" className="w-8 h-8 text-emerald-500 mb-2" />
+                      <span className="text-sm font-semibold">
+                        {plateImageBase64 ? 'Vaheta taldriku pilti' : 'Tee pilt või vali galeriist'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={handlePlateFileChange}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {plateImageBase64 && (
+                      <div className="space-y-3">
+                        <img
+                          src={`data:${plateMimeType};base64,${plateImageBase64}`}
+                          alt="Taldrik"
+                          className="w-full max-h-60 object-cover rounded-xl"
+                        />
+                        <textarea
+                          rows={2}
+                          value={plateNotes}
+                          onChange={(e) => setPlateNotes(e.target.value)}
+                          placeholder="Nt: praemuna 75g, rukkileib 38g, soolalõhe 45g, kodujuust 75g"
+                          className={`w-full p-2.5 text-sm border rounded-xl ${inputCls}`}
+                        />
+                        <button
+                          onClick={handleAnalyzePlateWithAI}
+                          disabled={analyzingPlate}
+                          className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2"
+                        >
+                          <Icon name="sparkles" className="w-4 h-4" />
+                          <span>{analyzingPlate ? 'Arvutan kaloreid...' : 'Arvuta kalorid pildilt'}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {plateAnalysisResult && (
+                      <div
+                        className={`rounded-xl p-4 border space-y-3 ${
+                          isDark
+                            ? 'bg-emerald-950/40 border-emerald-800/70'
+                            : 'bg-emerald-50/70 border-emerald-200'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-emerald-500">
+                          {plateAnalysisResult.summary}
+                        </div>
+                        <div className={`divide-y ${dividerCls}`}>
+                          {plateAnalysisResult.items.map((it, idx) => (
+                            <div key={idx} className="py-2 flex items-center justify-between text-sm">
+                              <div>
+                                <div className="font-semibold">{it.name}</div>
+                                <div className={`text-xs ${mutedTextCls}`}>
+                                  {it.grams} g • V: {it.protein}g • R: {it.fat}g • SV: {it.carbs}g
+                                </div>
+                              </div>
+                              <span className="font-bold">{Math.round(it.kcal)} kcal</span>
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          onClick={handleSaveAnalyzedPlate}
+                          className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold"
+                        >
+                          Salvesta kõik toidukorda
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {addSubTab === 'triipkood' && (
+                  <div className={`rounded-2xl p-4 border shadow-sm space-y-4 ${cardCls}`}>
+                    <h3 className="font-bold text-base flex items-center gap-2">
+                      <Icon name="scan-barcode" className="w-4 h-4 text-emerald-500" />
+                      <span>Vöötkoodi skänner</span>
+                    </h3>
+                    {!scanningCamera ? (
+                      <button
+                        onClick={startCameraScanner}
+                        className={`w-full py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 ${
+                          isDark
+                            ? 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+                            : 'bg-slate-900 hover:bg-slate-800 text-white'
+                        }`}
+                      >
+                        <Icon name="camera" className="w-4 h-4" />
+                        <span>Ava kaamera vöötkoodi lugemiseks</span>
+                      </button>
+                    ) : (
+                      <div className="space-y-2">
+                        <video ref={videoRef} className="w-full h-56 object-cover rounded-xl bg-black" playsInline />
+                        <button
+                          onClick={stopCameraScanner}
+                          className="w-full py-2 bg-rose-600 text-white rounded-xl text-xs font-bold"
+                        >
+                          Sulge kaamera
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={barcodeInput}
+                        onChange={(e) => setBarcodeInput(e.target.value)}
+                        placeholder="Sisesta triipkood (nt 4740125000123)"
+                        className={`flex-1 px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                      />
+                      <button
+                        onClick={() => lookupBarcode(barcodeInput)}
+                        disabled={barcodeLoading}
+                        className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-bold"
+                      >
+                        {barcodeLoading ? 'Otsin...' : 'Otsi'}
+                      </button>
+                    </div>
+
+                    {barcodeProduct && (
+                      <div
+                        className={`rounded-xl p-4 border space-y-3 ${
+                          isDark
+                            ? 'bg-emerald-950/40 border-emerald-800/70'
+                            : 'bg-emerald-50/70 border-emerald-200'
+                        }`}
+                      >
+                        <div>
+                          <div className="font-bold text-sm">{barcodeProduct.name}</div>
+                          <div className={`text-xs mt-1 ${mutedTextCls}`}>
+                            100 g: {barcodeProduct.kcal} kcal • V: {barcodeProduct.protein}g • R:{' '}
+                            {barcodeProduct.fat}g • SV: {barcodeProduct.carbs}g
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <input
+                            type="number"
+                            value={barcodeGrams}
+                            onChange={(e) => setBarcodeGrams(e.target.value)}
+                            className={`flex-1 px-3 py-2 rounded-xl border text-sm font-bold ${inputCls}`}
+                          />
+                          <div className="text-lg font-extrabold text-emerald-500">
+                            {Math.round(
+                              (barcodeProduct.kcal * (Number(barcodeGrams) || 0)) / 100
+                            )}{' '}
+                            kcal
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => {
+                            const g = Number(barcodeGrams) || 0;
+                            if (g <= 0) return;
+                            const factor = g / 100;
+                            logFoodEntry({
+                              name: barcodeProduct.name,
+                              meal: selectedMeal,
+                              grams: g,
+                              kcal: barcodeProduct.kcal * factor,
+                              protein: barcodeProduct.protein * factor,
+                              fat: barcodeProduct.fat * factor,
+                              carbs: barcodeProduct.carbs * factor,
+                            });
+                            setBarcodeProduct(null);
+                            setActiveTab('tana');
+                          }}
+                          className="w-full py-2.5 bg-emerald-600 text-white rounded-xl text-sm font-bold"
+                        >
+                          Lisa päevalogisse
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {addSubTab === 'liikumine' && (
+                  <form
+                    onSubmit={handleAddActivity}
+                    className={`rounded-2xl p-4 border shadow-sm space-y-4 ${cardCls}`}
+                  >
+                    <h3 className="font-bold text-base flex items-center gap-2">
+                      <Icon name="footprints" className="w-4 h-4 text-amber-500" />
+                      <span>Garmini liikumise lisamine</span>
+                    </h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: 'Käimine 1h (482 kcal)', type: 'Käimine (Garmin)', dur: '60', dist: '6.2', cal: '482' },
+                        { label: 'Käimine 45m (340 kcal)', type: 'Käimine (Garmin)', dur: '45', dist: '4.5', cal: '340' },
+                        { label: 'Jooks 30m (320 kcal)', type: 'Jooks (Garmin)', dur: '30', dist: '5.0', cal: '320' },
+                      ].map((preset, i) => (
+                        <button
+                          type="button"
+                          key={i}
+                          onClick={() =>
+                            setActivityForm({
+                              type: preset.type,
+                              durationMin: preset.dur,
+                              distanceKm: preset.dist,
+                              calories: preset.cal,
+                            })
+                          }
+                          className={`text-xs px-2.5 py-1.5 rounded-lg font-medium border ${
+                            isDark
+                              ? 'bg-amber-950/50 text-amber-300 border-amber-800/70'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="space-y-3">
+                      <input
+                        type="text"
+                        value={activityForm.type}
+                        onChange={(e) => setActivityForm({ ...activityForm, type: e.target.value })}
+                        className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                      />
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                            Kestus (min)
+                          </label>
+                          <input
+                            type="number"
+                            value={activityForm.durationMin}
+                            onChange={(e) =>
+                              setActivityForm({ ...activityForm, durationMin: e.target.value })
+                            }
+                            className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                          />
+                        </div>
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                            Distants (km)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={activityForm.distanceKm}
+                            onChange={(e) =>
+                              setActivityForm({ ...activityForm, distanceKm: e.target.value })
+                            }
+                            className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-amber-500 mb-1">
+                            Kalorid *
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            value={activityForm.calories}
+                            onChange={(e) =>
+                              setActivityForm({ ...activityForm, calories: e.target.value })
+                            }
+                            className={`w-full px-3 py-2 text-sm border rounded-xl font-bold ${inputCls}`}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-sm font-bold"
+                    >
+                      Salvesta liikumine (+{activityForm.calories || 0} kcal)
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* ==================== VAHELEHT 3: PARTNER ==================== */}
+            {activeTab === 'partner' && (
+              <div className="space-y-4">
+                <section className={`rounded-2xl p-4 border shadow-sm space-y-3 ${cardCls}`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="font-bold text-base flex items-center gap-2">
+                        <Icon name="users" className="w-4 h-4 text-emerald-500" />
+                        <span>Ühine pereruum: {profile.roomCode}</span>
+                      </h2>
+                      <p className={`text-xs ${mutedTextCls}`}>
+                        Reaalajas sünkroonitud toidud ja Garmini treeningud.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => {
+                        copyTextFallback(profile.roomCode);
+                        showToast('Pereruumi kood kopeeritud!');
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 ${pillInactiveCls}`}
+                    >
+                      <Icon name="copy" className="w-3.5 h-3.5" /> Kopeeri kood
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {roomMembers.map((member) => {
+                      const mRole =
+                        member.role || (member.id && member.id.endsWith('_naine') ? 'naine' : 'mina');
+                      const memberDayEntries = roomEntries.filter(
+                        (e) =>
+                          e.date === selectedDate &&
+                          (e.memberRole ? e.memberRole === mRole : mRole === 'mina')
+                      );
+                      const eaten = Math.round(
+                        memberDayEntries
+                          .filter((e) => e.entryType === 'food')
+                          .reduce((s, e) => s + (Number(e.kcal) || 0), 0)
+                      );
+                      const actRaw = Math.round(
+                        memberDayEntries
+                          .filter((e) => e.entryType === 'activity')
+                          .reduce((s, e) => s + (Number(e.calories) || 0), 0)
+                      );
+                      const mult = member.addActivityCalories
+                        ? Number(member.activityCalorieMultiplier ?? 1)
+                        : 0;
+                      const goal = (Number(member.baseCalories) || 2000) + Math.round(actRaw * mult);
+                      const pct = Math.min(100, Math.round((eaten / Math.max(1, goal)) * 100));
+
+                      return (
+                        <div key={member.id || mRole} className={`border rounded-xl p-4 space-y-2 ${subCardCls}`}>
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold">{member.displayName}</span>
+                            {mRole === memberRole && (
+                              <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-emerald-500/20 text-emerald-500">
+                                Aktiivne
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-sm font-semibold">
+                            {eaten} / {goal} kcal
+                          </div>
+                          <div className={`w-full h-2 rounded-full overflow-hidden ${isDark ? 'bg-slate-700' : 'bg-slate-200'}`}>
+                            <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className={`rounded-2xl p-4 border shadow-sm space-y-3 ${cardCls}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-bold text-sm">Ühine päevalogi ({formatDateEt(selectedDate)})</h3>
+                    <div className="flex gap-1">
+                      {[
+                        { id: 'all', label: 'Kõik' },
+                        { id: 'mine', label: 'Minu' },
+                        { id: 'partner', label: 'Partneri' },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          onClick={() => setPartnerFilter(f.id)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                            partnerFilter === f.id ? 'bg-emerald-600 text-white' : pillInactiveCls
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {(() => {
+                    const dayFeed = roomEntries.filter((entry) => {
+                      if (entry.date !== selectedDate) return false;
+                      const isMine = entry.memberRole
+                        ? entry.memberRole === memberRole
+                        : memberRole === 'mina';
+                      if (partnerFilter === 'mine') return isMine;
+                      if (partnerFilter === 'partner') return !isMine;
+                      return true;
+                    });
+
+                    if (dayFeed.length === 0) {
+                      return <p className={`text-xs py-2 ${mutedTextCls}`}>Kirjeid veel pole.</p>;
+                    }
+
+                    return (
+                      <div className={`divide-y ${dividerCls}`}>
+                        {dayFeed.map((entry) => {
+                          const isMine = entry.memberRole
+                            ? entry.memberRole === memberRole
+                            : memberRole === 'mina';
+                          return (
+                            <div key={entry.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500">
+                                    {entry.authorName || (isMine ? profile.displayName : 'Partner')}
+                                  </span>
+                                </div>
+                                <div className="font-semibold mt-0.5">
+                                  {entry.entryType === 'food' ? entry.name : entry.type}
+                                </div>
+                                <div className={`text-xs ${mutedTextCls}`}>
+                                  {entry.entryType === 'food'
+                                    ? `${entry.grams} g • ${entry.kcal} kcal`
+                                    : `${entry.durationMin || 0} min • +${entry.calories} kcal`}
+                                </div>
+                              </div>
+                              {entry.entryType === 'food' && !isMine && (
+                                <button
+                                  onClick={() =>
+                                    logFoodEntry({
+                                      name: entry.name,
+                                      meal: entry.meal || selectedMeal,
+                                      grams: entry.grams || 100,
+                                      kcal: entry.kcal || 0,
+                                      protein: entry.protein || 0,
+                                      fat: entry.fat || 0,
+                                      carbs: entry.carbs || 0,
+                                    })
+                                  }
+                                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/20 text-emerald-500 flex items-center gap-1"
+                                >
+                                  <Icon name="copy" className="w-3.5 h-3.5" /> Kopeeri
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </section>
+
+                <section className={`rounded-2xl p-4 border shadow-sm space-y-3 ${cardCls}`}>
+                  <h3 className="font-bold text-sm">Liitu teise pereruumiga</h3>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={joinRoomInput}
+                      onChange={(e) => setJoinRoomInput(e.target.value.toUpperCase())}
+                      placeholder="PERE-XXXX"
+                      className={`flex-1 px-3 py-2 text-sm border rounded-xl font-mono uppercase ${inputCls}`}
+                    />
+                    <button
+                      onClick={() => {
+                        if (!joinRoomInput.trim()) return;
+                        setProfile((prev) => ({ ...prev, roomCode: joinRoomInput.trim().toUpperCase() }));
+                        setJoinRoomInput('');
+                        showToast('Liitusid pereruumiga!');
+                      }}
+                      className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-bold"
+                    >
+                      Liitu
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* ==================== VAHELEHT 4: SEADED ==================== */}
+            {activeTab === 'seaded' && (
+              <div className="space-y-4">
+                <section className={`rounded-2xl p-4 border shadow-sm space-y-3 ${cardCls}`}>
+                  <h2 className="font-bold text-sm">Välimus (Hele / Tume teema)</h2>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'system', label: 'Süsteemi järgi', icon: 'monitor' },
+                      { id: 'light', label: 'Hele', icon: 'sun' },
+                      { id: 'dark', label: 'Tume', icon: 'moon' },
+                    ].map((opt) => (
+                      <button
+                        type="button"
+                        key={opt.id}
+                        onClick={() => handleSetTheme(opt.id)}
+                        className={`py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border transition ${
+                          themePreference === opt.id
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : isDark
+                            ? 'bg-slate-800 border-slate-700 text-slate-300'
+                            : 'bg-slate-50 border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <Icon name={opt.icon} className="w-3.5 h-3.5" />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className={`rounded-2xl p-4 border shadow-sm space-y-3 ${cardCls}`}>
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-bold text-sm flex items-center gap-2">
+                      <Icon name="cloud" className="w-4 h-4 text-emerald-500" />
+                      <span>Pilvesalvestus</span>
+                    </h2>
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-500">
+                      {fbState.ready && !cloudError ? `Ühendatud (${activeFirebaseConfig.projectId})` : 'Vajab tähelepanu'}
+                    </span>
+                  </div>
+
+                  {user && !user.isAnonymous ? (
+                    <div className="flex items-center justify-between p-3 rounded-xl border border-emerald-500/30">
+                      <div className="text-xs">
+                        <div className="font-bold text-emerald-500">Sisse logitud Google kontoga</div>
+                        <div className={mutedTextCls}>{user.email}</div>
+                      </div>
+                      <button onClick={handleLogout} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${pillInactiveCls}`}>
+                        Logi välja
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={handleGoogleLogin}
+                        className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                          isDark ? 'bg-slate-800 text-white border border-slate-700' : 'bg-slate-900 text-white'
+                        }`}
+                      >
+                        <Icon name="log-in" className="w-4 h-4" />
+                        <span>Logi sisse Google kontoga</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowConfigEditor(!showConfigEditor)}
+                        className={`py-2.5 px-3 rounded-xl text-xs font-semibold ${pillInactiveCls}`}
+                      >
+                        {showConfigEditor ? 'Peida võtmed' : 'Muuda võtmeid'}
+                      </button>
+                    </div>
+                  )}
+
+                  {showConfigEditor && (
+                    <div className="pt-2 space-y-2">
+                      <textarea
+                        rows={5}
+                        value={configEditorText}
+                        onChange={(e) => setConfigEditorText(e.target.value)}
+                        className={`w-full p-2.5 text-xs font-mono border rounded-xl ${inputCls}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyFirebaseConfig}
+                        className="w-full py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold"
+                      >
+                        Salvesta ja ühenda
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                <form onSubmit={handleSaveSettings} className={`rounded-2xl p-5 border shadow-sm space-y-4 ${cardCls}`}>
+                  <h2 className="font-bold text-base">Profiil, kalorieesmärk ja Garmini reegel</h2>
+
+                  {(() => {
+                    const partnerMember = roomMembers.find(
+                      (m) => m.role === 'naine' || (m.id && m.id.endsWith('_naine'))
+                    );
+                    const primaryMember = roomMembers.find(
+                      (m) => m.role === 'mina' || (m.id && m.id.endsWith('_mina'))
+                    );
+                    const primaryLabel =
+                      memberRole === 'mina'
+                        ? profile.displayName || primaryMember?.displayName || 'Mina'
+                        : primaryMember?.displayName || 'Mina';
+
+                    return (
+                      <div className={`p-3.5 rounded-xl border space-y-2.5 ${subCardCls}`}>
+                        <div className="flex items-center justify-between">
+                          <label className={`block text-xs font-bold uppercase ${mutedTextCls}`}>
+                            Aktiivne profiil selles seadmes
+                          </label>
+                          {!partnerMember && memberRole === 'mina' && (
+                            <button
+                              type="button"
+                              onClick={handleActivatePartnerProfile}
+                              className="text-xs font-semibold text-emerald-500 flex items-center gap-1"
+                            >
+                              <Icon name="plus" className="w-3.5 h-3.5" /> Lisa partneri profiil
+                            </button>
+                          )}
+                        </div>
+
+                        {partnerMember || memberRole === 'naine' ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectRole('mina')}
+                              className={`py-2.5 px-3 rounded-xl text-sm font-bold border truncate ${
+                                memberRole === 'mina'
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : isDark
+                                  ? 'bg-slate-900 border-slate-700 text-slate-300'
+                                  : 'bg-white border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {primaryLabel}
+                            </button>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleSelectRole('naine')}
+                                className={`flex-1 py-2.5 px-3 rounded-xl text-sm font-bold border truncate ${
+                                  memberRole === 'naine'
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : isDark
+                                    ? 'bg-slate-900 border-slate-700 text-slate-300'
+                                    : 'bg-white border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                {memberRole === 'naine'
+                                  ? profile.displayName || partnerMember?.displayName || 'Partner'
+                                  : partnerMember?.displayName || 'Partner'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleDeletePartnerProfile}
+                                className="p-2.5 rounded-xl border border-slate-700/40 text-slate-400 hover:text-rose-500"
+                                title="Kustuta partneri profiil"
+                              >
+                                <Icon name="trash-2" className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm font-bold">{primaryLabel}</span>
+                            <span className={`text-xs ${mutedTextCls}`}>Partner pole veel liitunud</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                        Kuvatav nimi äpis
+                      </label>
+                      <input
+                        type="text"
+                        value={profile.displayName}
+                        onChange={(e) => setProfile({ ...profile, displayName: e.target.value })}
+                        className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                        Päevane baas-kalorieesmärk (kcal)
+                      </label>
+                      <input
+                        type="number"
+                        value={profile.baseCalories}
+                        onChange={(e) => setProfile({ ...profile, baseCalories: e.target.value })}
+                        className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-bold ${inputCls}`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className={`p-3.5 rounded-xl border space-y-2.5 ${subCardCls}`}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold">Liida Garmini liikumiskalorid päeva eesmärgile</span>
+                      <input
+                        type="checkbox"
+                        checked={profile.addActivityCalories}
+                        onChange={(e) =>
+                          setProfile({ ...profile, addActivityCalories: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                    </div>
+                    {profile.addActivityCalories && (
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { val: 1.0, label: '100%' },
+                          { val: 0.75, label: '75%' },
+                          { val: 0.5, label: '50%' },
+                        ].map((opt) => (
+                          <button
+                            type="button"
+                            key={opt.val}
+                            onClick={() =>
+                              setProfile({ ...profile, activityCalorieMultiplier: opt.val })
+                            }
+                            className={`py-1.5 rounded-lg text-xs font-semibold border ${
+                              Number(profile.activityCalorieMultiplier) === opt.val
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : isDark
+                                ? 'bg-slate-900 border-slate-700 text-slate-300'
+                                : 'bg-white border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-blue-500 mb-1">Valgud (g)</label>
+                      <input
+                        type="number"
+                        value={profile.targetProtein}
+                        onChange={(e) => setProfile({ ...profile, targetProtein: e.target.value })}
+                        className={`w-full px-3 py-2 rounded-xl border text-sm font-bold ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-amber-500 mb-1">Rasvad (g)</label>
+                      <input
+                        type="number"
+                        value={profile.targetFat}
+                        onChange={(e) => setProfile({ ...profile, targetFat: e.target.value })}
+                        className={`w-full px-3 py-2 rounded-xl border text-sm font-bold ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-purple-500 mb-1">Süsivesikud (g)</label>
+                      <input
+                        type="number"
+                        value={profile.targetCarbs}
+                        onChange={(e) => setProfile({ ...profile, targetCarbs: e.target.value })}
+                        className={`w-full px-3 py-2 rounded-xl border text-sm font-bold ${inputCls}`}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                      Gemini API võti (taldriku pildituvastuseks, valikuline)
+                    </label>
+                    <input
+                      type="password"
+                      value={geminiApiKey}
+                      onChange={(e) => {
+                        setGeminiApiKey(e.target.value);
+                        try {
+                          localStorage.setItem('toidu-paevik-gemini-key', e.target.value);
+                        } catch {}
+                      }}
+                      placeholder="AIza..."
+                      className={`w-full px-3.5 py-2 rounded-xl border text-xs font-mono ${inputCls}`}
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold"
+                  >
+                    Salvesta eesmärgid ja seaded
+                  </button>
+                </form>
+              </div>
+            )}
+          </main>
+
+          {/* OMA TOIDUAINE MODAAL */}
+          {showCustomFoodModal && (
+            <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleCreateCustomFood}
+                className={`rounded-2xl p-5 w-full max-w-md space-y-4 shadow-xl border ${cardCls}`}
+              >
+                <h3 className="font-bold text-base">Lisa uus Eesti toiduaine (100 g kohta)</h3>
+                <div className="space-y-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Toiduaine nimi (nt Tere kodujuust)"
+                    value={newFoodForm.name}
+                    onChange={(e) => setNewFoodForm({ ...newFoodForm, name: e.target.value })}
+                    className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="number"
+                      required
+                      placeholder="Kalorid (kcal)"
+                      value={newFoodForm.kcal}
+                      onChange={(e) => setNewFoodForm({ ...newFoodForm, kcal: e.target.value })}
+                      className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      placeholder="Valgud (g)"
+                      value={newFoodForm.protein}
+                      onChange={(e) => setNewFoodForm({ ...newFoodForm, protein: e.target.value })}
+                      className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      placeholder="Rasvad (g)"
+                      value={newFoodForm.fat}
+                      onChange={(e) => setNewFoodForm({ ...newFoodForm, fat: e.target.value })}
+                      className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      placeholder="Süsivesikud (g)"
+                      value={newFoodForm.carbs}
+                      onChange={(e) => setNewFoodForm({ ...newFoodForm, carbs: e.target.value })}
+                      className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                    />
+                  </div>
+                </div>
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomFoodModal(false)}
+                    className={`flex-1 py-2.5 rounded-xl text-sm font-semibold ${pillInactiveCls}`}
+                  >
+                    Loobu
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 bg-emerald-600 text-white rounded-xl text-sm font-bold"
+                  >
+                    Salvesta
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* ALUMINE MENÜÜRIBA */}
+          <nav className={`fixed bottom-0 left-0 right-0 border-t z-40 transition-colors ${navBarCls}`}>
+            <div className="max-w-2xl mx-auto grid grid-cols-4 py-2 px-2">
+              {[
+                { id: 'tana', label: 'Täna', icon: 'flame' },
+                { id: 'lisa', label: 'Lisa', icon: 'plus' },
+                { id: 'partner', label: 'Partner', icon: 'users' },
+                { id: 'seaded', label: 'Seaded', icon: 'settings' },
+              ].map((nav) => (
+                <button
+                  key={nav.id}
+                  onClick={() => setActiveTab(nav.id)}
+                  className={`flex flex-col items-center justify-center py-1 gap-1 rounded-xl transition ${
+                    activeTab === nav.id
+                      ? 'text-emerald-500 font-bold'
+                      : isDark
+                      ? 'text-slate-400 hover:text-slate-200 font-medium'
+                      : 'text-slate-500 hover:text-slate-800 font-medium'
+                  }`}
+                >
+                  <Icon name={nav.icon} className="w-5 h-5" />
+                  <span className="text-[11px]">{nav.label}</span>
+                </button>
+              ))}
+            </div>
+          </nav>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
