@@ -487,6 +487,86 @@
         JSON.stringify(activeFirebaseConfig, null, 2)
       );
       const [showConfigEditor, setShowConfigEditor] = useState(false);
+      const [exportDaysRange, setExportDaysRange] = useState(7);
+
+      const handleExportToClipboard = () => {
+        const today = getTodayStr();
+        const startDate = exportDaysRange > 0 ? shiftDateStr(today, -(exportDaysRange - 1)) : null;
+
+        const filteredFoods = foodLogs
+          .filter((f) => !startDate || (f.date && f.date >= startDate && f.date <= today))
+          .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
+
+        const filteredActivities = activityLogs
+          .filter((a) => !startDate || (a.date && a.date >= startDate && a.date <= today))
+          .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
+
+        const allDatesSet = new Set([
+          ...filteredFoods.map((f) => f.date),
+          ...filteredActivities.map((a) => a.date),
+        ]);
+        const sortedDates = Array.from(allDatesSet).filter(Boolean).sort();
+
+        const mult = profile.addActivityCalories
+          ? Number(profile.activityCalorieMultiplier ?? 1)
+          : 0;
+
+        const daysSummary = sortedDates.map((d) => {
+          const dFoods = filteredFoods.filter((f) => f.date === d);
+          const dActs = filteredActivities.filter((a) => a.date === d);
+          const eatenKcal = Math.round(dFoods.reduce((s, x) => s + (Number(x.kcal) || 0), 0));
+          const protein = Math.round(dFoods.reduce((s, x) => s + (Number(x.protein) || 0), 0) * 10) / 10;
+          const fat = Math.round(dFoods.reduce((s, x) => s + (Number(x.fat) || 0), 0) * 10) / 10;
+          const carbs = Math.round(dFoods.reduce((s, x) => s + (Number(x.carbs) || 0), 0) * 10) / 10;
+          const activityRawKcal = Math.round(dActs.reduce((s, x) => s + (Number(x.calories) || 0), 0));
+          const dayGoalKcal = (Number(profile.baseCalories) || 2000) + Math.round(activityRawKcal * mult);
+
+          return {
+            kuupaev: d,
+            eesmark_kcal: dayGoalKcal,
+            soodud_kcal: eatenKcal,
+            vahe_kcal: eatenKcal - dayGoalKcal,
+            makrod_g: { valgud: protein, rasvad: fat, susivesikud: carbs },
+            liikumine_garmin: dActs.map((a) => ({
+              tegevus: a.type,
+              kestus_min: a.durationMin || 0,
+              distants_km: a.distanceKm || 0,
+              kalorid_kcal: a.calories || 0,
+            })),
+            toidud: dFoods.map((f) => ({
+              toidukord: MEAL_TYPES.find((m) => m.id === f.meal)?.label || f.meal,
+              nimetus: f.name,
+              kogus_g: f.grams,
+              kcal: f.kcal,
+              valgud_g: f.protein,
+              rasvad_g: f.fat,
+              susivesikud_g: f.carbs,
+            })),
+          };
+        });
+
+        const exportPayload = {
+          kasutaja: profile.displayName,
+          periood:
+            exportDaysRange > 0
+              ? `${startDate} kuni ${today} (viimased ${exportDaysRange} päeva)`
+              : `Kõik logitud päevad kuni ${today}`,
+          igapaevased_eesmargid: {
+            baas_kcal: Number(profile.baseCalories) || 2000,
+            valgud_g: Number(profile.targetProtein) || 0,
+            rasvad_g: Number(profile.targetFat) || 0,
+            susivesikud_g: Number(profile.targetCarbs) || 0,
+            liikumiskalorite_koefitsient: mult,
+          },
+          paevade_kokkuvote: daysSummary,
+        };
+
+        const formattedText = JSON.stringify(exportPayload, null, 2);
+        copyTextFallback(formattedText);
+        showToast(
+          `Eksporditud lõikelauale (${daysSummary.length} päeva, ${filteredFoods.length} toitu)! Kleebi siia vestlusesse.`
+        );
+      };
 
       const handleSelectRole = (role) => {
         setMemberRole(role);
@@ -2347,18 +2427,18 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                                   </div>
                                 </div>
 
-                                {row.foodRef && (
-                                  <div className="text-[11px] text-emerald-500 font-medium">
-                                    Täpne pakendiinfo: {row.foodRef.kcal} kcal / 100g
-                                    {Number(row.grams) > 0 &&
-                                      ` → ${Math.round(
-                                        (row.foodRef.kcal * Number(row.grams)) / 100
-                                      )} kcal`}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={addPlateRow}
+                            className={`w-full py-2 rounded-xl border border-dashed text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                              isDark
+                                ? 'border-slate-700 text-emerald-400 hover:border-emerald-500 hover:bg-slate-800/70'
+                                : 'border-slate-300 text-emerald-600 hover:border-emerald-500 hover:bg-white'
+                            }`}
+                          >
+                            <Icon name="plus" className="w-3.5 h-3.5" />
+                            <span>Lisa rida</span>
+                          </button>
 
                           <input
                             type="text"
@@ -2883,6 +2963,50 @@ Tagasta AINULT puhas JSON järgmises vormingus:
                       </button>
                     ))}
                   </div>
+                </section>
+
+                <section className={`rounded-2xl p-4 border shadow-sm space-y-3 ${cardCls}`}>
+                  <div className="space-y-1">
+                    <h2 className="font-bold text-sm flex items-center gap-2">
+                      <Icon name="copy" className="w-4 h-4 text-emerald-500" />
+                      <span>Andmete eksport analüüsiks (Clipboard)</span>
+                    </h2>
+                    <p className={`text-xs ${mutedTextCls}`}>
+                      Kopeeri oma toitumise ja liikumise logi lõikelauale ning kleebi vestlusaknasse, et saada analüüs ja soovitused.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { days: 7, label: '7 päeva' },
+                      { days: 14, label: '14 päeva' },
+                      { days: 0, label: 'Kõik kanded' },
+                    ].map((opt) => (
+                      <button
+                        type="button"
+                        key={opt.days}
+                        onClick={() => setExportDaysRange(opt.days)}
+                        className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
+                          exportDaysRange === opt.days
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : isDark
+                            ? 'bg-slate-800 border-slate-700 text-slate-300'
+                            : 'bg-slate-50 border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleExportToClipboard}
+                    className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition"
+                  >
+                    <Icon name="copy" className="w-4 h-4" />
+                    <span>Kopeeri andmed lõikelauale (JSON)</span>
+                  </button>
                 </section>
 
                 <section className={`rounded-2xl p-4 border shadow-sm space-y-3 ${cardCls}`}>
