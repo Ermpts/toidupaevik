@@ -317,9 +317,43 @@
       const [activeTab, setActiveTab] = useState('tana');
       const [addSubTab, setAddSubTab] = useState('toit');
       const [selectedDate, setSelectedDate] = useState(getTodayStr());
+      const lastKnownTodayRef = useRef(getTodayStr());
       const [showCalendarModal, setShowCalendarModal] = useState(false);
       const [calendarViewMonth, setCalendarViewMonth] = useState(() => getTodayStr().slice(0, 7));
       const [toast, setToast] = useState(null);
+
+      // Kui saabub uus päev (keskööl või telefonis taustalt äppi naastes), liigub "Täna" automaatselt uude päeva
+      useEffect(() => {
+        const syncToNewTodayIfNeeded = () => {
+          const currentToday = getTodayStr();
+          if (currentToday !== lastKnownTodayRef.current) {
+            setSelectedDate((prevSelected) =>
+              prevSelected === lastKnownTodayRef.current ? currentToday : prevSelected
+            );
+            setCalendarViewMonth((prevMonth) =>
+              prevMonth === lastKnownTodayRef.current.slice(0, 7)
+                ? currentToday.slice(0, 7)
+                : prevMonth
+            );
+            lastKnownTodayRef.current = currentToday;
+          }
+        };
+
+        const intervalId = setInterval(syncToNewTodayIfNeeded, 30000);
+        const handleVisibility = () => {
+          if (document.visibilityState === 'visible') {
+            syncToNewTodayIfNeeded();
+          }
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+        window.addEventListener('focus', syncToNewTodayIfNeeded);
+
+        return () => {
+          clearInterval(intervalId);
+          document.removeEventListener('visibilitychange', handleVisibility);
+          window.removeEventListener('focus', syncToNewTodayIfNeeded);
+        };
+      }, []);
 
       const openCalendarModal = () => {
         setCalendarViewMonth(selectedDate.slice(0, 7));
@@ -381,6 +415,14 @@
 
       // --- TOIDUKIRJE MUUTMISE MODAAL ---
       const [editingFoodEntry, setEditingFoodEntry] = useState(null);
+
+      // --- LIIKUMISE MUUTMISE MODAAL ---
+      const [editingActivityEntry, setEditingActivityEntry] = useState(null);
+
+      // --- AI VABATEKSTI TOIDUOTSING ---
+      const [aiFoodQuery, setAiFoodQuery] = useState('');
+      const [aiFoodSearching, setAiFoodSearching] = useState(false);
+      const [aiFoodResults, setAiFoodResults] = useState([]);
 
       // --- TALDRIKU PILDI AI OLEK + KOMPONENTIDE TABEL ---
       const [plateImageBase64, setPlateImageBase64] = useState(null);
@@ -1042,6 +1084,7 @@
       const handleDeleteActivity = async (id) => {
         if (!fbState.db) {
           setActivityLogs((prev) => prev.filter((a) => a.id !== id));
+          showToast('Liikumine kustutatud.');
           return;
         }
         try {
@@ -1054,7 +1097,123 @@
             .doc(id)
             .delete();
           showToast('Liikumine kustutatud.');
-        } catch {}
+        } catch {
+          showToast('Kustutamine ebaõnnestus.', 'error');
+        }
+      };
+
+      const startEditingActivityEntry = (act) => {
+        setEditingActivityEntry({
+          id: act.id,
+          type: act.type || 'Liikumine',
+          durationMin: String(act.durationMin ?? 0),
+          distanceKm: String(act.distanceKm ?? 0),
+          calories: String(act.calories ?? 0),
+        });
+      };
+
+      const handleSaveEditedActivityEntry = async (e) => {
+        e.preventDefault();
+        if (!editingActivityEntry) return;
+        const updatedFields = {
+          type: editingActivityEntry.type.trim() || 'Liikumine',
+          durationMin: Math.max(0, Number(editingActivityEntry.durationMin) || 0),
+          distanceKm: Math.max(0, Number(editingActivityEntry.distanceKm) || 0),
+          calories: Math.max(1, Math.round(Number(editingActivityEntry.calories) || 0)),
+          updatedAt: Date.now(),
+        };
+
+        if (!fbState.db) {
+          setActivityLogs((prev) =>
+            prev.map((a) => (a.id === editingActivityEntry.id ? { ...a, ...updatedFields } : a))
+          );
+          setEditingActivityEntry(null);
+          showToast('Liikumine uuendatud!');
+          return;
+        }
+
+        try {
+          await fbState.db
+            .collection('artifacts')
+            .doc(APP_ID)
+            .collection('public')
+            .doc('data')
+            .collection('roomEntries')
+            .doc(editingActivityEntry.id)
+            .set(updatedFields, { merge: true });
+          setEditingActivityEntry(null);
+          showToast('Liikumine uuendatud!');
+        } catch {
+          showToast('Muutmine ebaõnnestus.', 'error');
+        }
+      };
+
+      // --- AI TOIDUOTSING TEKSTI JÄRGI (nt "1 mandariin") ---
+      const handleAiFoodTextSearch = async (e) => {
+        if (e) e.preventDefault();
+        const query = aiFoodQuery.trim();
+        if (!query) return;
+        const cleanKey = (geminiApiKey || '').trim();
+        if (!cleanKey) {
+          showToast('Lisa Seadete vahelehel tasuta Gemini API võti (AQ....)!', 'error');
+          setActiveTab('seaded');
+          return;
+        }
+        setAiFoodSearching(true);
+        setAiFoodResults([]);
+
+        const prompt = `Oled Eesti toitumisnõustaja. Kasutaja kirjeldas söödud toitu: "${query}".
+Hinda realistlik portsjoni kaal grammides (nt 1 keskmine mandariin ~75g, 1 banaan ~120g, 1 viil rukkileiba ~40g jne) ning arvuta kalorid ja makrod sellele kogusele. Kui tekstis on mitu toiduainet, tagasta igaüks eraldi reana.
+Tagasta AINULT puhas JSON järgmises vormingus:
+{
+  "items": [
+    { "name": "Toiduaine nimi eesti keeles (nt Mandariin, 1 tk)", "grams": 75, "kcal": 40, "protein": 0.6, "fat": 0.2, "carbs": 10.0 }
+  ]
+}`;
+
+        const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
+        let lastErrorMsg = '';
+
+        for (const modelName of modelsToTry) {
+          try {
+            const response = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+                cleanKey
+              )}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                  generationConfig: { responseMimeType: 'application/json' },
+                }),
+              }
+            );
+            const data = await response.json();
+            if (!response.ok) {
+              lastErrorMsg = data?.error?.message || `HTTP ${response.status}`;
+              continue;
+            }
+            const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+            const cleanedJson = rawText
+              .replace(/^```json\s*/i, '')
+              .replace(/^```\s*/i, '')
+              .replace(/```\s*$/i, '')
+              .trim();
+            const parsed = JSON.parse(cleanedJson);
+            if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+              setAiFoodResults(parsed.items);
+              setAiFoodSearching(false);
+              return;
+            }
+            lastErrorMsg = 'Ei leidnud toiduandmeid.';
+          } catch (err) {
+            lastErrorMsg = err?.message || 'Võrguviga';
+          }
+        }
+
+        setAiFoodSearching(false);
+        showToast(`AI otsing ebaõnnestus: ${lastErrorMsg}`, 'error');
       };
 
       // --- TALDRIKU PILDI AI ---
@@ -1139,7 +1298,7 @@
   "summary": "Lühike eestikeelne kokkuvõte"
 }`;
 
-        const modelsToTry = ['gemini-3-flash-preview', 'gemini-2.5-flash'];
+        const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
         let lastErrorMsg = '';
 
         for (const modelName of modelsToTry) {
@@ -1374,7 +1533,7 @@
         <div className={`min-h-screen pb-24 font-sans transition-colors duration-200 ${pageBgCls}`}>
           {toast && (
             <div
-              className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full shadow-lg text-sm font-medium flex items-center gap-2 ${
+              className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-sm w-[92%] px-4 py-3 rounded-2xl shadow-lg text-xs font-medium flex items-start gap-2 ${
                 toast.type === 'error'
                   ? 'bg-rose-600 text-white'
                   : isDark
@@ -1382,8 +1541,8 @@
                   : 'bg-slate-900 text-white'
               }`}
             >
-              <Icon name={toast.type === 'error' ? 'alert-circle' : 'check'} className="w-4 h-4" />
-              <span>{toast.message}</span>
+              <Icon name={toast.type === 'error' ? 'alert-circle' : 'check'} className="w-4 h-4 mt-0.5 shrink-0" />
+              <span className="break-words">{toast.message}</span>
             </div>
           )}
 
@@ -1621,19 +1780,34 @@
                     <div className={`divide-y ${dividerCls}`}>
                       {dayActivityLogs.map((act) => (
                         <div key={act.id} className="py-2.5 flex items-center justify-between text-sm">
-                          <div>
-                            <div className="font-medium">{act.type}</div>
+                          <div
+                            onClick={() => startEditingActivityEntry(act)}
+                            className="pr-2 flex-1 cursor-pointer group"
+                          >
+                            <div className="font-medium group-hover:text-amber-500 transition">
+                              {act.type}
+                            </div>
                             <div className={`text-xs ${mutedTextCls}`}>
                               {act.durationMin > 0 ? `${act.durationMin} min` : ''}
                               {act.durationMin > 0 && act.distanceKm > 0 ? ' • ' : ''}
                               {act.distanceKm > 0 ? `${act.distanceKm} km` : ''}
                             </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <span className="font-bold text-amber-500">+{act.calories} kcal</span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-bold text-amber-500 mr-1">+{act.calories} kcal</span>
                             <button
+                              type="button"
+                              onClick={() => startEditingActivityEntry(act)}
+                              className="p-1.5 text-slate-400 hover:text-amber-500 rounded-lg transition"
+                              title="Muuda liikumist"
+                            >
+                              <Icon name="edit-3" className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleDeleteActivity(act.id)}
-                              className="p-1 text-slate-400 hover:text-rose-500"
+                              className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg transition"
+                              title="Kustuta liikumine"
                             >
                               <Icon name="trash-2" className="w-4 h-4" />
                             </button>
@@ -1770,6 +1944,105 @@
 
                 {addSubTab === 'toit' && (
                   <div className={`rounded-2xl p-4 border shadow-sm space-y-4 ${cardCls}`}>
+                    {/* AI KIIR-OTSING (nt "1 mandariin") */}
+                    <div className={`rounded-xl p-3 border space-y-2.5 ${subCardCls}`}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold flex items-center gap-1.5 text-emerald-500">
+                          <Icon name="sparkles" className="w-3.5 h-3.5" />
+                          <span>AI toiduotsing (nt „1 mandariin“, „2 praemuna“)</span>
+                        </span>
+                      </div>
+                      <form onSubmit={handleAiFoodTextSearch} className="flex gap-2">
+                        <input
+                          type="text"
+                          value={aiFoodQuery}
+                          onChange={(e) => setAiFoodQuery(e.target.value)}
+                          placeholder="Kirjuta toit ja kogus (nt 1 mandariin)..."
+                          className={`flex-1 px-3 py-2 text-xs border rounded-xl ${inputCls}`}
+                        />
+                        <button
+                          type="submit"
+                          disabled={aiFoodSearching || !aiFoodQuery.trim()}
+                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shrink-0 flex items-center gap-1"
+                        >
+                          <Icon name="sparkles" className="w-3.5 h-3.5" />
+                          <span>{aiFoodSearching ? 'Otsin...' : 'Arvuta'}</span>
+                        </button>
+                      </form>
+
+                      {aiFoodResults.length > 0 && (
+                        <div
+                          className={`rounded-xl p-3 border space-y-2 ${
+                            isDark
+                              ? 'bg-emerald-950/40 border-emerald-800/70'
+                              : 'bg-emerald-50/70 border-emerald-200'
+                          }`}
+                        >
+                          <div className={`divide-y ${dividerCls}`}>
+                            {aiFoodResults.map((it, idx) => (
+                              <div key={idx} className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                                <div>
+                                  <div className="font-bold">{it.name}</div>
+                                  <div className={mutedTextCls}>
+                                    {it.grams} g • V: {it.protein}g • R: {it.fat}g • SV: {it.carbs}g
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="font-extrabold text-emerald-500">
+                                    {Math.round(it.kcal)} kcal
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await logFoodEntry({
+                                        name: it.name,
+                                        meal: selectedMeal,
+                                        grams: Number(it.grams) || 100,
+                                        kcal: Number(it.kcal) || 0,
+                                        protein: Number(it.protein) || 0,
+                                        fat: Number(it.fat) || 0,
+                                        carbs: Number(it.carbs) || 0,
+                                      });
+                                      setAiFoodResults([]);
+                                      setAiFoodQuery('');
+                                      setActiveTab('tana');
+                                    }}
+                                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold"
+                                  >
+                                    + Lisa
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          {aiFoodResults.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                for (const it of aiFoodResults) {
+                                  await logFoodEntry({
+                                    name: it.name,
+                                    meal: selectedMeal,
+                                    grams: Number(it.grams) || 100,
+                                    kcal: Number(it.kcal) || 0,
+                                    protein: Number(it.protein) || 0,
+                                    fat: Number(it.fat) || 0,
+                                    carbs: Number(it.carbs) || 0,
+                                  });
+                                }
+                                setAiFoodResults([]);
+                                setAiFoodQuery('');
+                                setActiveTab('tana');
+                              }}
+                              className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
+                            >
+                              Lisa kõik ({aiFoodResults.length} rida) päevalogisse
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="flex items-center gap-2">
                       <div className="relative flex-1">
                         <span className={`absolute left-3 top-1/2 -translate-y-1/2 ${mutedTextCls}`}>
@@ -3047,6 +3320,120 @@
                   <button
                     type="submit"
                     className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold"
+                  >
+                    Salvesta muudatused
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* LIIKUMISE MUUTMISE MODAAL */}
+          {editingActivityEntry && (
+            <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSaveEditedActivityEntry}
+                className={`rounded-2xl p-5 w-full max-w-md space-y-4 shadow-xl border ${cardCls}`}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-base">Muuda liikumise kirjet</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const idToDelete = editingActivityEntry.id;
+                      setEditingActivityEntry(null);
+                      handleDeleteActivity(idToDelete);
+                    }}
+                    className="text-xs font-semibold text-rose-500 hover:text-rose-400 flex items-center gap-1"
+                  >
+                    <Icon name="trash-2" className="w-3.5 h-3.5" /> Kustuta rida
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                      Tegevuse nimetus
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingActivityEntry.type}
+                      onChange={(e) =>
+                        setEditingActivityEntry({ ...editingActivityEntry, type: e.target.value })
+                      }
+                      className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                        Kestus (min)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={editingActivityEntry.durationMin}
+                        onChange={(e) =>
+                          setEditingActivityEntry({
+                            ...editingActivityEntry,
+                            durationMin: e.target.value,
+                          })
+                        }
+                        className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-xs font-semibold mb-1 ${mutedTextCls}`}>
+                        Distants (km)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={editingActivityEntry.distanceKm}
+                        onChange={(e) =>
+                          setEditingActivityEntry({
+                            ...editingActivityEntry,
+                            distanceKm: e.target.value,
+                          })
+                        }
+                        className={`w-full px-3 py-2 text-sm border rounded-xl ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-amber-500 mb-1">
+                        Kalorid (kcal)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={editingActivityEntry.calories}
+                        onChange={(e) =>
+                          setEditingActivityEntry({
+                            ...editingActivityEntry,
+                            calories: e.target.value,
+                          })
+                        }
+                        className={`w-full px-3 py-2 text-sm border rounded-xl font-bold text-amber-500 ${inputCls}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingActivityEntry(null)}
+                    className={`flex-1 py-2.5 rounded-xl text-sm font-semibold ${pillInactiveCls}`}
+                  >
+                    Loobu
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-sm font-bold"
                   >
                     Salvesta muudatused
                   </button>
